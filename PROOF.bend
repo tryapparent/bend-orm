@@ -1,6 +1,6 @@
 import Base
-import ./src/ast.bend as Ast
-import ./src/compile.bend as Compile
+import ./compiler/ast.bend as Ast
+import ./compiler/compile.bend as Compile
 import ./orm.bend as Orm
 import ./LAWS.bend as Laws
 

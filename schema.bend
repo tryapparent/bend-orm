@@ -1,6 +1,6 @@
 import Base
-import ./src/ast.bend as Ast
-import ./src/schema.bend as S
+import ./compiler/ast.bend as Ast
+import ./compiler/schema.bend as S
 import ./orm.bend as Orm
 
 # Public typed Table & Column schema helpers (Drizzle / Kysely style).

@@ -1,0 +1,28 @@
+{
+  "inputs": [
+    "compiler/",
+    "orm.bend",
+    "schema.bend",
+    "LAWS.bend",
+    "PROOF.bend",
+    "platform/enablement/bend/"
+  ],
+  "checks": {
+    "compiler-ast-sqlite": {
+      "command": "bash compiler/enablement/verify.sh",
+      "expected": "Pure compiler modules typecheck cleanly and compile all supported SQLite clauses."
+    },
+    "compiler-typed-schema": {
+      "command": "bash compiler/enablement/verify.sh",
+      "expected": "Typed Table and Column schema modules typecheck cleanly with zero external dependencies."
+    },
+    "compiler-parallel-batch": {
+      "command": "bash compiler/enablement/verify.sh",
+      "expected": "Balanced fork-join batch compilation compiles natively with first-party task_node fork sites."
+    },
+    "compiler-formal-proofs": {
+      "command": "bash compiler/enablement/verify.sh",
+      "expected": "All 27 formal laws in LAWS.bend / PROOF.bend pass with zero TODOs and zero foreign effects."
+    }
+  }
+}

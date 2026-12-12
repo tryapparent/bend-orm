@@ -1,5 +1,6 @@
 import Base
 import ./ast.bend as Ast
+import ./parallel.bend as Par
 
 # Compiler state: next 1-based SQLite parameter index (?1, ?2, ...) and
 # accumulated parameters in reverse order for O(1) push.
@@ -366,3 +367,15 @@ def compile_all(qs: List<&2, Ast.Query>) -> List<&2, Ast.SqlStmt>:
   match qs:
     case Nil{}: Nil{}
     case Con{q, rest}: Con{compile(q), compile_all(rest)}
+
+# Parallel fork-join batch compilation: splits batches into a balanced binary
+# tree and compiles chunks concurrently across CPU cores via Bend2 fork-join.
+def par_compile_all(qs: List<&2, Ast.Query>) -> List<&2, Ast.SqlStmt>:
+  Par.par_batch(
+    ~Ast.Query,
+    ~List<&2, Ast.SqlStmt>,
+    ~xs => compile_all(xs),
+    ~a => b => List.append(&2, Ast.SqlStmt, a, b),
+    4n,
+    qs
+  )

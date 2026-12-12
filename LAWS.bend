@@ -1,6 +1,6 @@
 import Base
-import ./src/ast.bend as Ast
-import ./src/compile.bend as Compile
+import ./compiler/ast.bend as Ast
+import ./compiler/compile.bend as Compile
 import ./orm.bend as Orm
 
 # State invariant: the next 1-based SQLite parameter index (?1, ?2, ...)

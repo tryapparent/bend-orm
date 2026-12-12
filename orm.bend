@@ -1,6 +1,6 @@
 import Base
-import ./src/ast.bend as Ast
-import ./src/compile.bend as Compile
+import ./compiler/ast.bend as Ast
+import ./compiler/compile.bend as Compile
 
 # Values
 # ------
@@ -560,6 +560,9 @@ def compile(q: Ast.Query) -> Ast.SqlStmt:
 
 def compile_all(qs: List<&2, Ast.Query>) -> List<&2, Ast.SqlStmt>:
   Compile.compile_all(qs)
+
+def par_compile_all(qs: List<&2, Ast.Query>) -> List<&2, Ast.SqlStmt>:
+  Compile.par_compile_all(qs)
 
 def quote_ident(name: String) -> String:
   Compile.quote_ident(name)
