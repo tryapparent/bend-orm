@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Ensure clang is installed
+        run: command -v clang >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y clang)
+      - name: Verify Bend2 types, formal proofs, native binary, and live SQLite integration
+        run: node scripts/verify.mjs

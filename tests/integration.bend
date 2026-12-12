@@ -1,0 +1,351 @@
+import Base
+import ../src/ast.bend as Ast
+import ../orm.bend as Orm
+import ../batch.bend as Batch
+import ../decode.bend as Decode
+import ../d1.bend as D1
+
+# Builds all SQLite/D1 query patterns without raw SQL strings, executes them
+# against a live HTTP D1-compatible SQLite gateway, and verifies decoded rows.
+
+def q_insert_workflow_completion(delivery_id: String, inst_id: String, repo_id: String, run_id: String, attempt: Nat) -> Ast.Query:
+  Orm.on_conflict_do_nothing(
+    Orm.insert("github_workflow_completions", [
+      Orm.field_text("delivery_id", delivery_id),
+      Orm.field_text("installation_id", inst_id),
+      Orm.field_text("repository_id", repo_id),
+      Orm.field_text("run_id", run_id),
+      Orm.field_nat("attempt", attempt)
+    ]),
+    Nil{}
+  )
+
+def q_upsert_history_sync(acct: String, inst: String, repo: String, attempted: Nat,
+    listed: Maybe<&2, Nat>, scan_through: Maybe<&2, Nat>, scan_before: Maybe<&2, Nat>) -> Ast.Query:
+  Orm.on_conflict_do_update(
+    Orm.insert("github_actions_history_sync", [
+      Orm.field_text("account_id", acct),
+      Orm.field_text("installation_id", inst),
+      Orm.field_text("repository_id", repo),
+      Orm.field_nat("attempted_ms", attempted),
+      Orm.field_maybe_nat("listed_through_ms", listed),
+      Orm.field_maybe_nat("scan_through_ms", scan_through),
+      Orm.field_maybe_nat("scan_before_ms", scan_before)
+    ]),
+    ["account_id", "installation_id", "repository_id"],
+    Orm.set_excluded_all(["attempted_ms", "listed_through_ms", "scan_through_ms", "scan_before_ms"])
+  )
+
+def q_upsert_history_run(acct: String, inst: String, repo: String, run_id: String,
+    created: Nat, summary: String, details: Maybe<&2, String>, checked: Nat) -> Ast.Query:
+  Orm.on_conflict_do_update(
+    Orm.insert("github_actions_history_runs", [
+      Orm.field_text("account_id", acct),
+      Orm.field_text("installation_id", inst),
+      Orm.field_text("repository_id", repo),
+      Orm.field_text("run_id", run_id),
+      Orm.field_nat("created_ms", created),
+      Orm.field_text("summary", summary),
+      Orm.field_maybe_text("details", details),
+      Orm.field_nat("details_checked_ms", checked)
+    ]),
+    ["account_id", "installation_id", "repository_id", "run_id"],
+    [
+      Orm.set_excluded("summary"),
+      Orm.set("details", Orm.coalesce(Orm.excluded("details"), Orm.qual("github_actions_history_runs", "details"))),
+      Orm.set_excluded("details_checked_ms")
+    ]
+  )
+
+def q_enqueue_merge(inst: String, repo: String, pr_id: String, pr_num: String, queued: Nat, next: Nat) -> Ast.Query:
+  Orm.on_conflict_do_nothing(
+    Orm.insert("merge_observation_queue", [
+      Orm.field_text("installation_id", inst),
+      Orm.field_text("repository_id", repo),
+      Orm.field_text("pull_request_id", pr_id),
+      Orm.field_text("pull_request_number", pr_num),
+      Orm.field_nat("queued_ms", queued),
+      Orm.field_nat("next_ms", next)
+    ]),
+    ["installation_id", "repository_id", "pull_request_id"]
+  )
+
+def q_claim_merge(now_ms: Nat, next_ms: Nat) -> Ast.Query:
+  sub = Orm.subquery(
+    "merge_observation_queue",
+    Orm.sel_cols(["installation_id", "repository_id", "pull_request_id"]),
+    Orm.and_exprs([Orm.col_is_null("finished_ms"), Orm.col_le_nat("next_ms", now_ms)]),
+    Orm.asc_all(["next_ms", "installation_id", "repository_id", "pull_request_id"]),
+    Some{Orm.lit_nat(1n)}
+  )
+  Orm.returning(
+    Orm.with_pred(
+      Orm.update("merge_observation_queue", [Orm.set_nat("next_ms", next_ms)]),
+      Orm.pred_tuple_eq(["installation_id", "repository_id", "pull_request_id"], sub)
+    ),
+    ["pull_request_id", "installation_id", "repository_id", "pull_request_number", "queued_ms", "next_ms"]
+  )
+
+def q_finish_merge(inst: String, repo: String, pr_id: String, expected_next: Nat, finished: Nat) -> Ast.Query:
+  Orm.with_where_all(
+    Orm.update("merge_observation_queue", [Orm.set_nat("finished_ms", finished)]),
+    [
+      Orm.col_eq_text("installation_id", inst),
+      Orm.col_eq_text("repository_id", repo),
+      Orm.col_eq_text("pull_request_id", pr_id),
+      Orm.col_eq_nat("next_ms", expected_next),
+      Orm.col_is_null("finished_ms")
+    ]
+  )
+
+def q_ingest_span(span_id: String, repo_id: String, workflow: String, attempt: Nat, ingested: Nat) -> Ast.Query:
+  Orm.on_conflict_do_nothing(
+    Orm.insert("agent_spans", [
+      Orm.field_text("span_id", span_id),
+      Orm.field_text("repository_id", repo_id),
+      Orm.field_text("workflow_or_tool", workflow),
+      Orm.field_nat("attempt", attempt),
+      Orm.field_nat("ingested_ms", ingested)
+    ]),
+    ["span_id"]
+  )
+
+def q_list_spans(repo_id: String, limit: Nat) -> Ast.Query:
+  Orm.with_limit_nat(
+    Orm.with_order(
+      Orm.with_where(
+        Orm.select("agent_spans", ["span_id", "repository_id", "workflow_or_tool", "attempt", "ingested_ms"]),
+        Orm.col_eq_text("repository_id", repo_id)
+      ),
+      [Orm.desc("ingested_ms")]
+    ),
+    limit
+  )
+
+def q_reserve_boat_pilot(key: String, wallet: String, size: String, ttl: Nat, +microusd: Nat, pilot_limit: Nat) -> Ast.Query:
+  sum_sub = Orm.subquery(
+    "boat_spend_reservations",
+    [Orm.sel_expr(Orm.coalesce(Orm.sum(Orm.col("microusd")), Orm.lit_nat(0n)))],
+    None{},
+    Nil{},
+    None{}
+  )
+  sel_q = Orm.select_values_query(
+    [
+      Orm.sel_expr(Orm.param_text(key)),
+      Orm.sel_expr(Orm.param_text(wallet)),
+      Orm.sel_expr(Orm.param_text(size)),
+      Orm.sel_expr(Orm.param_nat(ttl)),
+      Orm.sel_expr(Orm.param_nat(microusd))
+    ],
+    Some{Orm.pred_sub_le(sum_sub, Orm.sub(Orm.param_nat(pilot_limit), Orm.param_nat(microusd)))}
+  )
+  Orm.on_conflict_do_nothing(
+    Orm.insert_from("boat_spend_reservations",
+      ["creation_key", "wallet_id", "machine_size", "ttl_seconds", "microusd"], sel_q),
+    ["creation_key"]
+  )
+
+def q_read_reservation(key: String) -> Ast.Query:
+  Orm.with_where(
+    Orm.select_items("boat_spend_reservations", [
+      Orm.sel_as("wallet_id", "walletId"),
+      Orm.sel_as("machine_size", "machineSize"),
+      Orm.sel_as("ttl_seconds", "ttlSeconds"),
+      Orm.sel("microusd")
+    ]),
+    Orm.col_eq_text("creation_key", key)
+  )
+
+def q_insert_sandbox_journal(acct: String, inst: String, repo: String, job_id: String,
+    attempt: String, phase: String, slot: String, state_json: String) -> Ast.Query:
+  sel_q = Orm.select_query(
+    "daily_jobs",
+    [
+      Orm.sel("account_id"),
+      Orm.sel("installation_id"),
+      Orm.sel("repository_id"),
+      Orm.sel("job_id"),
+      Orm.sel_expr(Orm.param_text(attempt)),
+      Orm.sel_expr(Orm.param_text(phase)),
+      Orm.sel_expr(Orm.param_text(slot)),
+      Orm.sel_expr(Orm.lit_nat(0n)),
+      Orm.sel_expr(Orm.param_text(state_json))
+    ],
+    Orm.pred_all([
+      Orm.col_eq_text("account_id", acct),
+      Orm.col_eq_text("installation_id", inst),
+      Orm.col_eq_text("repository_id", repo),
+      Orm.col_eq_text("job_id", job_id),
+      Orm.col_is_null("finished_ms")
+    ]),
+    Nil{},
+    None{}
+  )
+  Orm.returning(
+    Orm.on_conflict_do_nothing(
+      Orm.insert_from("sandbox_journal",
+        ["account_id", "installation_id", "repository_id", "job_id", "attempt_id", "phase", "slot", "revision", "state_json"],
+        sel_q),
+      ["account_id", "installation_id", "repository_id", "job_id", "attempt_id", "phase", "slot"]
+    ),
+    ["revision"]
+  )
+
+def q_update_sandbox_journal(acct: String, inst: String, repo: String, job_id: String,
+    attempt: String, phase: String, slot: String, +state_json: String, expected_rev: Nat) -> Ast.Query:
+  Orm.returning(
+    Orm.with_where_all(
+      Orm.update("sandbox_journal", [
+        Orm.set("revision", Orm.add(Orm.col("revision"), Orm.lit_nat(1n))),
+        Orm.set_text("state_json", state_json)
+      ]),
+      [
+        Orm.col_eq_text("account_id", acct),
+        Orm.col_eq_text("installation_id", inst),
+        Orm.col_eq_text("repository_id", repo),
+        Orm.col_eq_text("job_id", job_id),
+        Orm.col_eq_text("attempt_id", attempt),
+        Orm.col_eq_text("phase", phase),
+        Orm.col_eq_text("slot", slot),
+        Orm.col_eq_nat("revision", expected_rev),
+        Orm.ne(Orm.json_extract(Orm.col("state_json"), "$.stage"), Orm.lit_text("finished")),
+        Orm.eq(Orm.json_extract(Orm.col("state_json"), "$.spec"), Orm.json_extract(Orm.param_text(state_json), "$.spec")),
+        Orm.eq(Orm.json_extract(Orm.col("state_json"), "$.creation"), Orm.json_extract(Orm.param_text(state_json), "$.creation"))
+      ]
+    ),
+    ["revision"]
+  )
+
+def q_upsert_cleanup_recovery(key: String, sandbox_id: String, op_id: String, disp: String, updated: Nat) -> Ast.Query:
+  Orm.returning(
+    Orm.on_conflict_do_update(
+      Orm.insert("boat_cleanup_recovery", [
+        Orm.field_text("creation_key", key),
+        Orm.field("sandbox_id", Orm.nullif(Orm.param_text(sandbox_id), Orm.lit_text(""))),
+        Orm.field("operation_id", Orm.nullif(Orm.param_text(op_id), Orm.lit_text(""))),
+        Orm.field_text("disposition", disp),
+        Orm.field_nat("updated_ms", updated)
+      ]),
+      ["creation_key"],
+      [
+        Orm.set("sandbox_id", Orm.coalesce(Orm.excluded("sandbox_id"), Orm.qual("boat_cleanup_recovery", "sandbox_id"))),
+        Orm.set("operation_id", Orm.coalesce(Orm.excluded("operation_id"), Orm.qual("boat_cleanup_recovery", "operation_id"))),
+        Orm.set_excluded("disposition"),
+        Orm.set("updated_ms", Orm.max2(Orm.qual("boat_cleanup_recovery", "updated_ms"), Orm.excluded("updated_ms")))
+      ]
+    ),
+    ["creation_key"]
+  )
+
+def q_insert_autopilot_run(run_id: String, acct: String, repo: String, prio: U32, +created: U32) -> Ast.Query:
+  Orm.on_conflict_do_nothing(
+    Orm.insert("autopilot_runs", [
+      Orm.field_text("run_id", run_id),
+      Orm.field_text("account_id", acct),
+      Orm.field_text("repository_id", repo),
+      Orm.field_lit_text("trigger_kind", "manual_signup"),
+      Orm.field_lit_text("status", "queued"),
+      Orm.field_u32("priority_score", prio),
+      Orm.field_lit_text("draft_pr_url", ""),
+      Orm.field_lit_nat("speedup_bps", 0n),
+      Orm.field_u32("created_ms", created),
+      Orm.field_u32("updated_ms", created)
+    ]),
+    ["run_id"]
+  )
+
+def q_delete_span(span_id: String) -> Ast.Query:
+  Orm.returning(
+    Orm.with_where(Orm.delete("agent_spans"), Orm.col_eq_text("span_id", span_id)),
+    ["span_id"]
+  )
+
+def first_row_text(rows: List<&2, Decode.Row>, key: String) -> String:
+  match rows:
+    case Nil{}: "<empty>"
+    case Con{r, _}: Decode.row_text_or(r, key, "<missing>")
+
+def first_row_nat(rows: List<&2, Decode.Row>, key: String) -> String:
+  match rows:
+    case Nil{}: "<empty>"
+    case Con{r, _}: Nat.show(Decode.row_nat_or(r, key, 999999n))
+
+def report_batch(label: String, res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(Unit):
+  match res:
+    case Fail{err}:
+      IO.print("ERR " ++ label ++ " " ++ err ++ "\n")
+    case Done{resp}:
+      match resp:
+        case Decode.BatchErr{err}:
+          IO.print("D1_ERR " ++ label ++ " " ++ err ++ "\n")
+        case Decode.BatchOk{sets}:
+          IO.print("OK " ++ label ++ " sets=" ++ Nat.show(List.length(&2, Decode.ResultSet, sets)) ++ "\n")
+
+def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(Unit):
+  match res:
+    case Fail{err}:
+      IO.print("ERR read " ++ err ++ "\n")
+    case Done{resp}:
+      match resp:
+        case Decode.BatchErr{err}:
+          IO.print("D1_ERR read " ++ err ++ "\n")
+        case Decode.BatchOk{sets}:
+          +r_ok : Decode.BatchResponse = Decode.BatchOk{sets}
+          +spans : List<&2, Decode.Row> = Decode.result_rows(r_ok, 0n)
+          +resv : List<&2, Decode.Row> = Decode.result_rows(r_ok, 1n)
+          claimed : List<&2, Decode.Row> = Decode.result_rows(r_ok, 2n)
+          j_ins : List<&2, Decode.Row> = Decode.result_rows(r_ok, 3n)
+          j_upd : List<&2, Decode.Row> = Decode.result_rows(r_ok, 4n)
+          j_stale : List<&2, Decode.Row> = Decode.result_rows(r_ok, 5n)
+          rec_key : List<&2, Decode.Row> = Decode.result_rows(r_ok, 6n)
+          del_id : List<&2, Decode.Row> = Decode.result_rows(r_ok, 7n)
+          IO.print("DECODED"
+            ++ " span_id=" ++ first_row_text(spans, "span_id")
+            ++ " span_wf=" ++ first_row_text(spans, "workflow_or_tool")
+            ++ " walletId=" ++ first_row_text(resv, "walletId")
+            ++ " microusd=" ++ first_row_nat(resv, "microusd")
+            ++ " claimed_pr=" ++ first_row_text(claimed, "pull_request_id")
+            ++ " rev0=" ++ first_row_nat(j_ins, "revision")
+            ++ " rev1=" ++ first_row_nat(j_upd, "revision")
+            ++ " stale_len=" ++ Nat.show(List.length(&2, Decode.Row, j_stale))
+            ++ " rec_key=" ++ first_row_text(rec_key, "creation_key")
+            ++ " del_id=" ++ first_row_text(del_id, "span_id")
+            ++ "\n")
+
+def main() -> IO(Unit):
+  state0 : String = "{\"stage\":\"running\",\"spec\":\"s1\",\"creation\":\"c1\"}"
+  state1 : String = "{\"stage\":\"running\",\"spec\":\"s1\",\"creation\":\"c1\",\"step\":2}"
+  state_bad : String = "{\"stage\":\"running\",\"spec\":\"DIFFERENT\",\"creation\":\"c1\"}"
+  evil : String = "'; DROP TABLE agent_spans; --"
+  do IO<Unit>:
+    r1 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_env("D1_TEST_URL", "http://127.0.0.1:18787/batch", [
+      q_insert_workflow_completion("del-1", "inst-1", "repo-1", "run-1", 1n),
+      q_insert_workflow_completion("del-1", "inst-1", "repo-1", "run-1", 1n),
+      q_upsert_history_sync("acct-1", "inst-1", "repo-1", 100n, Some{90n}, None{}, None{}),
+      q_upsert_history_sync("acct-1", "inst-1", "repo-1", 200n, Some{180n}, Some{150n}, None{}),
+      q_upsert_history_run("acct-1", "inst-1", "repo-1", "run-1", 10n, "{\"s\":1}", Some{"{\"d\":1}"}, 20n),
+      q_upsert_history_run("acct-1", "inst-1", "repo-1", "run-1", 10n, "{\"s\":2}", None{}, 30n),
+      q_enqueue_merge("inst-1", "repo-1", "pr-2", "2", 10n, 500n),
+      q_enqueue_merge("inst-1", "repo-1", "pr-1", "1", 10n, 100n),
+      q_ingest_span("sp-1", "repo-1", evil, 1n, 1000n),
+      q_ingest_span("sp-2", "repo-1", "ci.yml", 2n, 2000n),
+      q_reserve_boat_pilot("ck-1", "w-1", "m4", 600n, 400n, 500n),
+      q_reserve_boat_pilot("ck-2", "w-1", "m4", 600n, 200n, 500n),
+      q_upsert_cleanup_recovery("ck-1", "sb-1", "", "pending", 100n),
+      q_upsert_cleanup_recovery("ck-1", "", "op-9", "done", 90n),
+      q_insert_autopilot_run("ap-1", "acct-1", "repo-1", 95, 12345)
+    ])
+    _ : Unit <- report_batch("seed", r1)
+    r2 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_env("D1_TEST_URL", "http://127.0.0.1:18787/batch", [
+      q_list_spans("repo-1", 5n),
+      q_read_reservation("ck-1"),
+      q_claim_merge(200n, 900n),
+      q_insert_sandbox_journal("acct-1", "inst-1", "repo-1", "job-1", "att-1", "base", "0", state0),
+      q_update_sandbox_journal("acct-1", "inst-1", "repo-1", "job-1", "att-1", "base", "0", state1, 0n),
+      q_update_sandbox_journal("acct-1", "inst-1", "repo-1", "job-1", "att-1", "base", "0", state_bad, 1n),
+      q_upsert_cleanup_recovery("ck-1", "", "", "verified", 250n),
+      q_delete_span("sp-2"),
+      q_finish_merge("inst-1", "repo-1", "pr-1", 900n, 950n)
+    ])
+    check_read_result(r2)

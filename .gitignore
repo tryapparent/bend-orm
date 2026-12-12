@@ -1,0 +1,6 @@
+.bend-cache/
+.tmp/
+build/
+*.o
+*.c
+*.out
