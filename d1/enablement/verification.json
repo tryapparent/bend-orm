@@ -1,0 +1,24 @@
+{
+  "inputs": [
+    "d1/",
+    "compiler/",
+    "batch.bend",
+    "decode.bend",
+    "d1.bend",
+    "platform/enablement/bend/"
+  ],
+  "checks": {
+    "d1-batch-encode": {
+      "command": "bash d1/enablement/verify.sh",
+      "expected": "D1 batch JSON encoder compiles cleanly and emits valid parameterized batch envelopes."
+    },
+    "d1-row-decode": {
+      "command": "bash d1/enablement/verify.sh",
+      "expected": "D1 row decoder converts affine JSON responses into typed Data rows and supports parallel row mapping."
+    },
+    "d1-http-client": {
+      "command": "bash d1/enablement/verify.sh",
+      "expected": "Native Bend2 D1 HTTP client passes static parallelism enforcement and executes 30 live SQLite statements."
+    }
+  }
+}

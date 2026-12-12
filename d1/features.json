@@ -1,0 +1,26 @@
+{
+  "stream": "D1",
+  "features": [
+    {
+      "id": "d1-batch-encode",
+      "name": "Parallel Cloudflare D1 batch JSON encoder",
+      "entryPoint": "Encode single queries or multi-statement batches via batch.bend / d1/batch.bend.",
+      "expectedResult": "Batches compile in parallel via fork-join trees and serialize to RFC 8259 { statements: [{ sql, params }] } payloads.",
+      "verification": "d1/enablement/verification.json#d1-batch-encode"
+    },
+    {
+      "id": "d1-row-decode",
+      "name": "Data-kinded D1 response and parallel row decoder",
+      "entryPoint": "Decode D1 batch JSON responses via decode.bend / d1/decode.bend using string or typed schema columns.",
+      "expectedResult": "Affine Json.Val values convert into Data-kinded Row/Cell records with parallel row projection support.",
+      "verification": "d1/enablement/verification.json#d1-row-decode"
+    },
+    {
+      "id": "d1-http-client",
+      "name": "Native HTTP D1 batch gateway transport",
+      "entryPoint": "Execute queries against D1 batch gateways via d1.bend / d1/client.bend.",
+      "expectedResult": "Native binary posts batches over HTTP, executes 30 real SQLite statements, and decodes typed rows end-to-end.",
+      "verification": "d1/enablement/verification.json#d1-http-client"
+    }
+  ]
+}
