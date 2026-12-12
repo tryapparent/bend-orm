@@ -103,6 +103,16 @@ def render_op(op: Ast.BinOp) -> String:
     case Ast.OpAdd{}: " + "
     case Ast.OpSub{}: " - "
 
+def render_join_kind(k: Ast.JoinKind) -> String:
+  match k:
+    case Ast.JoinInner{}: " INNER JOIN "
+    case Ast.JoinLeft{}: " LEFT JOIN "
+
+def render_distinct(d: Bool) -> String:
+  match d:
+    case True{}: "DISTINCT "
+    case False{}: ""
+
 def render_order_one(o: Ast.OrderBy) -> String:
   match o:
     case Ast.OrderBy{col, dir}:
@@ -140,6 +150,31 @@ def render_conflict_target(target: List<&2, String>) -> String:
     case Nil{}: ""
     case Con{t, rest}: "(" ++ join_idents(Con{t, rest}) ++ ")"
 
+# Compile a list of parameter values into "?1, ?2, ...".
+def compile_vals(vals: List<&2, Ast.Val>, st: St) -> Out:
+  match vals:
+    case Nil{}: Out{"", st}
+    case Con{v, rest}:
+      out_bind(st_push(st, v), s => st1 =>
+        out_bind(compile_vals(rest, st1), tail => st2 =>
+          Out{join_pair(s, ", ", tail), st2}))
+
+def render_in_empty(neg: Bool) -> String:
+  match neg:
+    case True{}: "(1 = 1)"
+    case False{}: "(0 = 1)"
+
+def render_in_op(neg: Bool) -> String:
+  match neg:
+    case True{}: " NOT IN ("
+    case False{}: " IN ("
+
+def compile_in_vals(neg: Bool, lhs_sql: String, vals: List<&2, Ast.Val>, st: St) -> Out:
+  match vals:
+    case Nil{}: Out{render_in_empty(neg), st}
+    case Con{v, rest}:
+      out_wrap(compile_vals(Con{v, rest}, st), "(" ++ lhs_sql ++ render_in_op(neg), "))")
+
 # Compile a scalar/aggregate Expr. Pure structural recursion on Expr.
 def compile_expr(e: Ast.Expr, st: St) -> Out:
   match e:
@@ -163,6 +198,12 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
       out_wrap(compile_expr(inner, st), "(", " IS NULL)")
     case Ast.EIsNotNull{inner}:
       out_wrap(compile_expr(inner, st), "(", " IS NOT NULL)")
+    case Ast.EIn{inner, vals}:
+      out_bind(compile_expr(inner, st), lhs => st1 =>
+        compile_in_vals(False{}, lhs, vals, st1))
+    case Ast.ENotIn{inner, vals}:
+      out_bind(compile_expr(inner, st), lhs => st1 =>
+        compile_in_vals(True{}, lhs, vals, st1))
     case Ast.ECoalesce{a, b}:
       out_bind(compile_expr(a, st), sa => st1 =>
         out_bind(compile_expr(b, st1), sb => st2 =>
@@ -183,6 +224,8 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
       out_wrap(compile_expr(inner, st), "SUM(", ")")
     case Ast.ECount{inner}:
       out_wrap(compile_expr(inner, st), "COUNT(", ")")
+    case Ast.ECountAll{}:
+      Out{"COUNT(*)", st}
     case Ast.EJsonExtract{doc, path}:
       out_wrap(compile_expr(doc, st), "json_extract(", ", " ++ quote_lit(path) ++ ")")
 
@@ -198,6 +241,16 @@ def compile_exprs(xs: List<&2, Ast.Expr>, st: St) -> Out:
       out_bind(compile_expr(e, st), s => st1 =>
         out_bind(compile_exprs(rest, st1), tail => st2 =>
           Out{join_pair(s, ", ", tail), st2}))
+
+def compile_joins(js: List<&2, Ast.Join>, st: St) -> Out:
+  match js:
+    case Nil{}: Out{"", st}
+    case Con{j, rest}:
+      match j:
+        case Ast.Join{kind, table, on}:
+          out_bind(compile_expr(on, st), on_sql => st1 =>
+            out_bind(compile_joins(rest, st1), tail => st2 =>
+              Out{render_join_kind(kind) ++ quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}))
 
 def compile_select_items(xs: List<&2, Ast.SelectItem>, st: St) -> Out:
   match xs:
@@ -243,11 +296,13 @@ def compile_maybe_pred(pre: String, mp: Maybe<&2, Ast.Pred>, st: St) -> Out:
 
 def compile_select(sq: Ast.SelectQuery, st: St) -> Out:
   match sq:
-    case Ast.SelectQuery{from, items, filter, order_by, limit}:
+    case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
       out_bind(compile_select_items(items, st), item_sql => st1 =>
-        out_bind(compile_maybe_pred(" WHERE ", filter, st1), where_sql => st2 =>
-          out_bind(compile_maybe_expr(" LIMIT ", limit, st2), limit_sql => st3 =>
-            Out{"SELECT " ++ item_sql ++ render_from_clause(from) ++ where_sql ++ render_order_clause(order_by) ++ limit_sql, st3})))
+        out_bind(compile_joins(joins, st1), join_sql => st2 =>
+          out_bind(compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
+            out_bind(compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
+              out_bind(compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
+                Out{"SELECT " ++ render_distinct(distinct) ++ item_sql ++ render_from_clause(from) ++ join_sql ++ where_sql ++ render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})))))
 
 def compile_assigns(xs: List<&2, Ast.Assign>, st: St) -> Out:
   match xs:
@@ -292,6 +347,10 @@ def compile_query_st(q: Ast.Query, st: St) -> Out:
     case Ast.QDelete{table, filter, returning}:
       out_bind(compile_maybe_pred(" WHERE ", filter, st), where_sql => st1 =>
         Out{"DELETE FROM " ++ quote_ident(table) ++ where_sql ++ render_returning(returning), st1})
+    case Ast.QWith{name, cte, body}:
+      out_bind(compile_select(cte, st), cte_sql => st1 =>
+        out_bind(compile_query_st(body, st1), body_sql => st2 =>
+          Out{"WITH " ++ quote_ident(name) ++ " AS (" ++ cte_sql ++ ") " ++ body_sql, st2}))
     case Ast.QRaw{sql, params}:
       Out{sql, st_append_params(params, st)}
 

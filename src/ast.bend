@@ -29,8 +29,12 @@ type OrderDir is Data:
 type OrderBy is Data:
   OrderBy{col: String, dir: OrderDir}
 
+type JoinKind is Data:
+  JoinInner{}
+  JoinLeft{}
+
 # Scalar and aggregate SQL expressions. Direct structural recursion (no
-# nested lists or mutual cycles) keeps compilation fast and proofs simple.
+# nested Expr lists or mutual cycles) keeps compilation fast and proofs simple.
 type Expr is Data:
   EParam{val: Val}
   ECol{name: String}
@@ -41,13 +45,19 @@ type Expr is Data:
   EBin{op: BinOp, left: Expr, right: Expr}
   EIsNull{expr: Expr}
   EIsNotNull{expr: Expr}
+  EIn{expr: Expr, vals: List<&2, Val>}
+  ENotIn{expr: Expr, vals: List<&2, Val>}
   ECoalesce{a: Expr, b: Expr}
   ENullIf{a: Expr, b: Expr}
   EMax{a: Expr, b: Expr}
   EMin{a: Expr, b: Expr}
   ESum{expr: Expr}
   ECount{expr: Expr}
+  ECountAll{}
   EJsonExtract{doc: Expr, path: String}
+
+type Join is Data:
+  Join{kind: JoinKind, table: String, on: Expr}
 
 type SelectItem is Data:
   SelItem{expr: Expr, alias: Maybe<&2, String>}
@@ -73,11 +83,14 @@ type Pred is Data:
 
 type SelectQuery is Data:
   SelectQuery{
+    distinct: Bool,
     from: Maybe<&2, String>,
+    joins: List<&2, Join>,
     items: List<&2, SelectItem>,
     filter: Maybe<&2, Pred>,
     order_by: List<&2, OrderBy>,
-    limit: Maybe<&2, Expr>
+    limit: Maybe<&2, Expr>,
+    offset: Maybe<&2, Expr>
   }
 
 type Assign is Data:
@@ -114,6 +127,11 @@ type Query is Data:
     table: String,
     filter: Maybe<&2, Pred>,
     returning: List<&2, String>
+  }
+  QWith{
+    name: String,
+    cte: SelectQuery,
+    body: Query
   }
   QRaw{sql: String, params: List<&2, Val>}
 

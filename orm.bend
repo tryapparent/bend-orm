@@ -139,6 +139,37 @@ def sum(e: Ast.Expr) -> Ast.Expr:
 def count(e: Ast.Expr) -> Ast.Expr:
   Ast.ECount{e}
 
+def count_all() -> Ast.Expr:
+  Ast.ECountAll{}
+
+def texts_to_vals(xs: List<&2, String>) -> List<&2, Ast.Val>:
+  match xs:
+    case Nil{}: Nil{}
+    case Con{s, rest}: Con{Ast.VText{s}, texts_to_vals(rest)}
+
+def nats_to_vals(xs: List<&2, Nat>) -> List<&2, Ast.Val>:
+  match xs:
+    case Nil{}: Nil{}
+    case Con{n, rest}: Con{Ast.VNat{n}, nats_to_vals(rest)}
+
+def in_vals(e: Ast.Expr, vals: List<&2, Ast.Val>) -> Ast.Expr:
+  Ast.EIn{e, vals}
+
+def not_in_vals(e: Ast.Expr, vals: List<&2, Ast.Val>) -> Ast.Expr:
+  Ast.ENotIn{e, vals}
+
+def in_texts(e: Ast.Expr, xs: List<&2, String>) -> Ast.Expr:
+  Ast.EIn{e, texts_to_vals(xs)}
+
+def not_in_texts(e: Ast.Expr, xs: List<&2, String>) -> Ast.Expr:
+  Ast.ENotIn{e, texts_to_vals(xs)}
+
+def in_nats(e: Ast.Expr, xs: List<&2, Nat>) -> Ast.Expr:
+  Ast.EIn{e, nats_to_vals(xs)}
+
+def not_in_nats(e: Ast.Expr, xs: List<&2, Nat>) -> Ast.Expr:
+  Ast.ENotIn{e, nats_to_vals(xs)}
+
 def json_extract(doc: Ast.Expr, path: String) -> Ast.Expr:
   Ast.EJsonExtract{doc, path}
 
@@ -313,17 +344,17 @@ def subquery(table: String, items: List<&2, Ast.SelectItem>,
 def select_query(table: String, items: List<&2, Ast.SelectItem>,
     filter: Maybe<&2, Ast.Pred>, order_by: List<&2, Ast.OrderBy>,
     limit: Maybe<&2, Ast.Expr>) -> Ast.SelectQuery:
-  Ast.SelectQuery{Some{table}, items, filter, order_by, limit}
+  Ast.SelectQuery{False{}, Some{table}, Nil{}, items, filter, order_by, limit, None{}}
 
 def select_values_query(items: List<&2, Ast.SelectItem>,
     filter: Maybe<&2, Ast.Pred>) -> Ast.SelectQuery:
-  Ast.SelectQuery{None{}, items, filter, Nil{}, None{}}
+  Ast.SelectQuery{False{}, None{}, Nil{}, items, filter, Nil{}, None{}, None{}}
 
 def select(table: String, cols: List<&2, String>) -> Ast.Query:
-  Ast.QSelect{Ast.SelectQuery{Some{table}, sel_cols(cols), None{}, Nil{}, None{}}}
+  Ast.QSelect{Ast.SelectQuery{False{}, Some{table}, Nil{}, sel_cols(cols), None{}, Nil{}, None{}, None{}}}
 
 def select_items(table: String, items: List<&2, Ast.SelectItem>) -> Ast.Query:
-  Ast.QSelect{Ast.SelectQuery{Some{table}, items, None{}, Nil{}, None{}}}
+  Ast.QSelect{Ast.SelectQuery{False{}, Some{table}, Nil{}, items, None{}, Nil{}, None{}, None{}}}
 
 def insert(table: String, +fs: List<&2, Ast.Field>) -> Ast.Query:
   Ast.QInsert{table, fields_cols(fs), Ast.InsValues{fields_exprs(fs)}, Ast.NoConflict{}, Nil{}}
@@ -340,6 +371,9 @@ def delete(table: String) -> Ast.Query:
 def raw(sql: String, params: List<&2, Ast.Val>) -> Ast.Query:
   Ast.QRaw{sql, params}
 
+def with_cte(name: String, cte: Ast.SelectQuery, body: Ast.Query) -> Ast.Query:
+  Ast.QWith{name, cte, body}
+
 def combine_pred(existing: Maybe<&2, Ast.Pred>, p: Ast.Pred) -> Maybe<&2, Ast.Pred>:
   match existing:
     case None{}: Some{p}
@@ -349,14 +383,16 @@ def with_pred(q: Ast.Query, p: Ast.Pred) -> Ast.Query:
   match q:
     case Ast.QSelect{sq}:
       match sq:
-        case Ast.SelectQuery{from, items, filter, order_by, limit}:
-          Ast.QSelect{Ast.SelectQuery{from, items, combine_pred(filter, p), order_by, limit}}
+        case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
+          Ast.QSelect{Ast.SelectQuery{distinct, from, joins, items, combine_pred(filter, p), order_by, limit, offset}}
     case Ast.QUpdate{table, sets, filter, returning}:
       Ast.QUpdate{table, sets, combine_pred(filter, p), returning}
     case Ast.QDelete{table, filter, returning}:
       Ast.QDelete{table, combine_pred(filter, p), returning}
     case Ast.QInsert{table, cols, source, conflict, returning}:
       Ast.QInsert{table, cols, source, conflict, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_pred(body, p)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 
@@ -371,18 +407,63 @@ def with_pred_maybe(q: Ast.Query, mp: Maybe<&2, Ast.Pred>) -> Ast.Query:
 def with_where_all(q: Ast.Query, exprs: List<&2, Ast.Expr>) -> Ast.Query:
   with_pred_maybe(q, pred_all(exprs))
 
-def with_order(q: Ast.Query, orders: List<&2, Ast.OrderBy>) -> Ast.Query:
+def with_distinct(q: Ast.Query) -> Ast.Query:
   match q:
     case Ast.QSelect{sq}:
       match sq:
-        case Ast.SelectQuery{from, items, filter, _, limit}:
-          Ast.QSelect{Ast.SelectQuery{from, items, filter, orders, limit}}
+        case Ast.SelectQuery{_, from, joins, items, filter, order_by, limit, offset}:
+          Ast.QSelect{Ast.SelectQuery{True{}, from, joins, items, filter, order_by, limit, offset}}
     case Ast.QInsert{table, cols, source, conflict, returning}:
       Ast.QInsert{table, cols, source, conflict, returning}
     case Ast.QUpdate{table, sets, filter, returning}:
       Ast.QUpdate{table, sets, filter, returning}
     case Ast.QDelete{table, filter, returning}:
       Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_distinct(body)}
+    case Ast.QRaw{sql, params}:
+      Ast.QRaw{sql, params}
+
+def append_join(joins: List<&2, Ast.Join>, j: Ast.Join) -> List<&2, Ast.Join>:
+  List.append(&2, Ast.Join, joins, [j])
+
+def with_join(q: Ast.Query, kind: Ast.JoinKind, table: String, on: Ast.Expr) -> Ast.Query:
+  match q:
+    case Ast.QSelect{sq}:
+      match sq:
+        case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
+          Ast.QSelect{Ast.SelectQuery{distinct, from, append_join(joins, Ast.Join{kind, table, on}), items, filter, order_by, limit, offset}}
+    case Ast.QInsert{t, cols, source, conflict, returning}:
+      Ast.QInsert{t, cols, source, conflict, returning}
+    case Ast.QUpdate{t, sets, filter, returning}:
+      Ast.QUpdate{t, sets, filter, returning}
+    case Ast.QDelete{t, filter, returning}:
+      Ast.QDelete{t, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_join(body, kind, table, on)}
+    case Ast.QRaw{sql, params}:
+      Ast.QRaw{sql, params}
+
+def inner_join(q: Ast.Query, table: String, on: Ast.Expr) -> Ast.Query:
+  with_join(q, Ast.JoinInner{}, table, on)
+
+def left_join(q: Ast.Query, table: String, on: Ast.Expr) -> Ast.Query:
+  with_join(q, Ast.JoinLeft{}, table, on)
+
+def with_order(q: Ast.Query, orders: List<&2, Ast.OrderBy>) -> Ast.Query:
+  match q:
+    case Ast.QSelect{sq}:
+      match sq:
+        case Ast.SelectQuery{distinct, from, joins, items, filter, _, limit, offset}:
+          Ast.QSelect{Ast.SelectQuery{distinct, from, joins, items, filter, orders, limit, offset}}
+    case Ast.QInsert{table, cols, source, conflict, returning}:
+      Ast.QInsert{table, cols, source, conflict, returning}
+    case Ast.QUpdate{table, sets, filter, returning}:
+      Ast.QUpdate{table, sets, filter, returning}
+    case Ast.QDelete{table, filter, returning}:
+      Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_order(body, orders)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 
@@ -390,19 +471,41 @@ def with_limit(q: Ast.Query, lim: Ast.Expr) -> Ast.Query:
   match q:
     case Ast.QSelect{sq}:
       match sq:
-        case Ast.SelectQuery{from, items, filter, order_by, _}:
-          Ast.QSelect{Ast.SelectQuery{from, items, filter, order_by, Some{lim}}}
+        case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, _, offset}:
+          Ast.QSelect{Ast.SelectQuery{distinct, from, joins, items, filter, order_by, Some{lim}, offset}}
     case Ast.QInsert{table, cols, source, conflict, returning}:
       Ast.QInsert{table, cols, source, conflict, returning}
     case Ast.QUpdate{table, sets, filter, returning}:
       Ast.QUpdate{table, sets, filter, returning}
     case Ast.QDelete{table, filter, returning}:
       Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_limit(body, lim)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 
 def with_limit_nat(q: Ast.Query, n: Nat) -> Ast.Query:
   with_limit(q, param_nat(n))
+
+def with_offset(q: Ast.Query, off: Ast.Expr) -> Ast.Query:
+  match q:
+    case Ast.QSelect{sq}:
+      match sq:
+        case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, _}:
+          Ast.QSelect{Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, Some{off}}}
+    case Ast.QInsert{table, cols, source, conflict, returning}:
+      Ast.QInsert{table, cols, source, conflict, returning}
+    case Ast.QUpdate{table, sets, filter, returning}:
+      Ast.QUpdate{table, sets, filter, returning}
+    case Ast.QDelete{table, filter, returning}:
+      Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, with_offset(body, off)}
+    case Ast.QRaw{sql, params}:
+      Ast.QRaw{sql, params}
+
+def with_offset_nat(q: Ast.Query, n: Nat) -> Ast.Query:
+  with_offset(q, param_nat(n))
 
 def on_conflict_do_nothing(q: Ast.Query, target: List<&2, String>) -> Ast.Query:
   match q:
@@ -414,6 +517,8 @@ def on_conflict_do_nothing(q: Ast.Query, target: List<&2, String>) -> Ast.Query:
       Ast.QUpdate{table, sets, filter, returning}
     case Ast.QDelete{table, filter, returning}:
       Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, on_conflict_do_nothing(body, target)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 
@@ -427,6 +532,8 @@ def on_conflict_do_update(q: Ast.Query, target: List<&2, String>, sets: List<&2,
       Ast.QUpdate{table, sets0, filter, returning}
     case Ast.QDelete{table, filter, returning}:
       Ast.QDelete{table, filter, returning}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, on_conflict_do_update(body, target, sets)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 
@@ -440,6 +547,8 @@ def returning(q: Ast.Query, cols: List<&2, String>) -> Ast.Query:
       Ast.QDelete{table, filter, cols}
     case Ast.QSelect{sq}:
       Ast.QSelect{sq}
+    case Ast.QWith{name, cte, body}:
+      Ast.QWith{name, cte, returning(body, cols)}
     case Ast.QRaw{sql, params}:
       Ast.QRaw{sql, params}
 

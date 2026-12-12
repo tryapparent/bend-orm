@@ -1,9 +1,45 @@
 import Base
 import ../src/ast.bend as Ast
+import ../src/schema.bend as S
 import ../orm.bend as Orm
+import ../schema.bend as Schema
 import ../batch.bend as Batch
 import ../decode.bend as Decode
 import ../d1.bend as D1
+
+# Typed table & column definitions (Drizzle / Kysely style).
+def tbl_autopilot_runs() -> S.Table:
+  Schema.table("autopilot_runs", ["run_id"])
+
+def col_ap_run_id() -> S.TextCol:
+  Schema.text_col(tbl_autopilot_runs(), "run_id")
+
+def col_ap_acct() -> S.TextCol:
+  Schema.text_col(tbl_autopilot_runs(), "account_id")
+
+def col_ap_repo() -> S.TextCol:
+  Schema.text_col(tbl_autopilot_runs(), "repository_id")
+
+def col_ap_status() -> S.TextCol:
+  Schema.text_col(tbl_autopilot_runs(), "status")
+
+def col_ap_prio() -> S.U32Col:
+  Schema.u32_col(tbl_autopilot_runs(), "priority_score")
+
+def tbl_settlements() -> S.Table:
+  Schema.table("autopilot_credit_settlements", ["settlement_id"])
+
+def col_stl_id() -> S.TextCol:
+  Schema.text_col(tbl_settlements(), "settlement_id")
+
+def col_stl_run_id() -> S.TextCol:
+  Schema.text_col(tbl_settlements(), "run_id")
+
+def col_stl_reserved() -> S.U32Col:
+  Schema.u32_col(tbl_settlements(), "reserved_credits")
+
+def col_stl_state() -> S.TextCol:
+  Schema.text_col(tbl_settlements(), "settlement_state")
 
 # Builds all SQLite/D1 query patterns without raw SQL strings, executes them
 # against a live HTTP D1-compatible SQLite gateway, and verifies decoded rows.
@@ -255,6 +291,61 @@ def q_insert_autopilot_run(run_id: String, acct: String, repo: String, prio: U32
     ["run_id"]
   )
 
+def q_insert_settlement(stl_id: String, run_id: String, acct: String, reserved: U32, settled_ms: U32) -> Ast.Query:
+  Schema.insert_ignore_pk(tbl_settlements(), [
+    Schema.t_field(col_stl_id(), stl_id),
+    Schema.t_field(col_stl_run_id(), run_id),
+    Orm.field_text("account_id", acct),
+    Schema.u_field(col_stl_reserved(), reserved),
+    Orm.field_lit_nat("deducted_credits", 0n),
+    Orm.field_lit_nat("refunded_credits", 0n),
+    Schema.t_field(col_stl_state(), "reserved"),
+    Orm.field_lit_text("reason", "manual_signup_reserve"),
+    Orm.field_u32("settled_ms", settled_ms)
+  ])
+
+def q_join_runs_with_settlements(run_ids: List<&2, String>) -> Ast.Query:
+  Orm.with_where(
+    Schema.inner_join_table(
+      Schema.select_from(tbl_autopilot_runs(), [
+        Schema.t_sel_qual(col_ap_run_id()),
+        Schema.u_sel_qual(col_ap_prio()),
+        Schema.u_sel_qual(col_stl_reserved()),
+        Schema.t_sel_qual(col_stl_state())
+      ]),
+      tbl_settlements(),
+      Schema.t_eq_col(col_ap_run_id(), col_stl_run_id())
+    ),
+    Orm.in_texts(Schema.t_qual(col_ap_run_id()), run_ids)
+  )
+
+def q_count_spans_page(repo_id: String) -> Ast.Query:
+  Orm.with_where(
+    Orm.select_items("agent_spans", [Orm.sel_expr_as(Orm.count_all(), "total")]),
+    Orm.col_eq_text("repository_id", repo_id)
+  )
+
+def q_empty_in_spans() -> Ast.Query:
+  Orm.with_where(
+    Orm.select("agent_spans", ["span_id"]),
+    Orm.in_texts(Orm.col("span_id"), Nil{})
+  )
+
+def q_paged_spans(repo_id: String, lim: Nat, off: Nat) -> Ast.Query:
+  Orm.with_offset_nat(
+    Orm.with_limit_nat(
+      Orm.with_order(
+        Orm.with_where(
+          Orm.select("agent_spans", ["span_id"]),
+          Orm.col_eq_text("repository_id", repo_id)
+        ),
+        [Orm.asc("ingested_ms")]
+      ),
+      lim
+    ),
+    off
+  )
+
 def q_delete_span(span_id: String) -> Ast.Query:
   Orm.returning(
     Orm.with_where(Orm.delete("agent_spans"), Orm.col_eq_text("span_id", span_id)),
@@ -270,6 +361,16 @@ def first_row_nat(rows: List<&2, Decode.Row>, key: String) -> String:
   match rows:
     case Nil{}: "<empty>"
     case Con{r, _}: Nat.show(Decode.row_nat_or(r, key, 999999n))
+
+def first_row_text_col(rows: List<&2, Decode.Row>, c: S.TextCol) -> String:
+  match rows:
+    case Nil{}: "<empty>"
+    case Con{r, _}: Decode.get_text_or(r, c, "<missing>")
+
+def first_row_u32_col(rows: List<&2, Decode.Row>, c: S.U32Col) -> String:
+  match rows:
+    case Nil{}: "<empty>"
+    case Con{r, _}: U32.show(Decode.get_u32_or(r, c, 999999))
 
 def report_batch(label: String, res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(Unit):
   match res:
@@ -300,6 +401,10 @@ def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U
           j_stale : List<&2, Decode.Row> = Decode.result_rows(r_ok, 5n)
           rec_key : List<&2, Decode.Row> = Decode.result_rows(r_ok, 6n)
           del_id : List<&2, Decode.Row> = Decode.result_rows(r_ok, 7n)
+          +joined : List<&2, Decode.Row> = Decode.result_rows(r_ok, 9n)
+          cnt : List<&2, Decode.Row> = Decode.result_rows(r_ok, 10n)
+          empty_in : List<&2, Decode.Row> = Decode.result_rows(r_ok, 11n)
+          paged : List<&2, Decode.Row> = Decode.result_rows(r_ok, 12n)
           IO.print("DECODED"
             ++ " span_id=" ++ first_row_text(spans, "span_id")
             ++ " span_wf=" ++ first_row_text(spans, "workflow_or_tool")
@@ -311,6 +416,11 @@ def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U
             ++ " stale_len=" ++ Nat.show(List.length(&2, Decode.Row, j_stale))
             ++ " rec_key=" ++ first_row_text(rec_key, "creation_key")
             ++ " del_id=" ++ first_row_text(del_id, "span_id")
+            ++ " join_run=" ++ first_row_text_col(joined, col_ap_run_id())
+            ++ " join_res=" ++ first_row_u32_col(joined, col_stl_reserved())
+            ++ " span_cnt=" ++ first_row_nat(cnt, "total")
+            ++ " empty_in=" ++ Nat.show(List.length(&2, Decode.Row, empty_in))
+            ++ " paged_id=" ++ first_row_text(paged, "span_id")
             ++ "\n")
 
 def main() -> IO(Unit):
@@ -334,7 +444,9 @@ def main() -> IO(Unit):
       q_reserve_boat_pilot("ck-2", "w-1", "m4", 600n, 200n, 500n),
       q_upsert_cleanup_recovery("ck-1", "sb-1", "", "pending", 100n),
       q_upsert_cleanup_recovery("ck-1", "", "op-9", "done", 90n),
-      q_insert_autopilot_run("ap-1", "acct-1", "repo-1", 95, 12345)
+      q_insert_autopilot_run("ap-1", "acct-1", "repo-1", 95, 12345),
+      q_insert_settlement("stl-ap-1", "ap-1", "acct-1", 42, 12345),
+      q_ingest_span("sp-3", "repo-1", "lint.yml", 1n, 3000n)
     ])
     _ : Unit <- report_batch("seed", r1)
     r2 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_env("D1_TEST_URL", "http://127.0.0.1:18787/batch", [
@@ -346,6 +458,10 @@ def main() -> IO(Unit):
       q_update_sandbox_journal("acct-1", "inst-1", "repo-1", "job-1", "att-1", "base", "0", state_bad, 1n),
       q_upsert_cleanup_recovery("ck-1", "", "", "verified", 250n),
       q_delete_span("sp-2"),
-      q_finish_merge("inst-1", "repo-1", "pr-1", 900n, 950n)
+      q_finish_merge("inst-1", "repo-1", "pr-1", 900n, 950n),
+      q_join_runs_with_settlements(["ap-1", "ap-missing"]),
+      q_count_spans_page("repo-1"),
+      q_empty_in_spans(),
+      q_paged_spans("repo-1", 1n, 1n)
     ])
     check_read_result(r2)

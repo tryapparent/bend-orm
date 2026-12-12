@@ -45,6 +45,20 @@ law out_bind_preserves_wf:
   for hf: @+s: String -> @+st: Compile.St -> st_wf(st) -> st_wf(Compile.out_st(f(s, st)))
   st_wf(Compile.out_st(Compile.out_bind(o, f)))
 
+law vals_preserves_wf:
+  for +vals: List<&2, Ast.Val>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_vals(vals, st)))
+
+law in_vals_preserves_wf:
+  for +neg: Bool
+  for +lhs: String
+  for +vals: List<&2, Ast.Val>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_in_vals(neg, lhs, vals, st)))
+
 # Universal parameter-count conservation over EVERY scalar/aggregate Expr.
 law expr_preserves_wf:
   for +e: Ast.Expr
@@ -64,6 +78,12 @@ law exprs_preserves_wf:
   for +st: Compile.St
   for h: st_wf(st)
   st_wf(Compile.out_st(Compile.compile_exprs(xs, st)))
+
+law joins_preserves_wf:
+  for +js: List<&2, Ast.Join>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_joins(js, st)))
 
 law select_items_preserves_wf:
   for +xs: List<&2, Ast.SelectItem>
@@ -144,3 +164,9 @@ law injection_isolated_in_param:
 # Identifier quoting doubles embedded double quotes.
 law ident_doubles_quotes:
   {Compile.quote_ident("a\"b") == "\"a\"\"b\"" : String}
+
+# Empty IN list compiles safely to (0 = 1) with zero params (never invalid SQL IN ()).
+law empty_in_is_false:
+  {Compile.compile(Orm.with_where(Orm.select("users", ["id"]), Orm.in_texts(Orm.col("id"), Nil{})))
+    == Ast.SqlStmt{"SELECT \"id\" FROM \"users\" WHERE (0 = 1)", Nil{}}
+    : Ast.SqlStmt}

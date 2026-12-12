@@ -1,6 +1,7 @@
 import Base
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-json@0.7.3.2/json.bend as Json
+import ./src/schema.bend as S
 
 # Data-kinded (&2) representation of decoded SQL/D1 rows so callers never
 # have to manually thread or drop affine Json.Val values.
@@ -376,3 +377,27 @@ def result_rows(resp: BatchResponse, idx: Nat) -> List<&2, Row>:
 
 def first_rows(resp: BatchResponse) -> List<&2, Row>:
   result_rows(resp, 0n)
+
+# Typed column-descriptor row lookups
+# -----------------------------------
+
+def get_text(row: Row, c: S.TextCol) -> Maybe<&2, String>:
+  row_text(row, S.text_col_name(c))
+
+def get_nat(row: Row, c: S.NatCol) -> Maybe<&2, Nat>:
+  row_nat(row, S.nat_col_name(c))
+
+def get_u32(row: Row, c: S.U32Col) -> Maybe<&2, U32>:
+  row_u32(row, S.u32_col_name(c))
+
+def get_bool(row: Row, c: S.BoolCol) -> Maybe<&2, Bool>:
+  row_bool(row, S.bool_col_name(c))
+
+def get_text_or(row: Row, c: S.TextCol, fallback: String) -> String:
+  row_text_or(row, S.text_col_name(c), fallback)
+
+def get_nat_or(row: Row, c: S.NatCol, fallback: Nat) -> Nat:
+  row_nat_or(row, S.nat_col_name(c), fallback)
+
+def get_u32_or(row: Row, c: S.U32Col, fallback: U32) -> U32:
+  row_u32_or(row, S.u32_col_name(c), fallback)

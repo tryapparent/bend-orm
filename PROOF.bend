@@ -34,6 +34,32 @@ def Laws.out_bind_preserves_wf(o, f, ho, hf):
     case Compile.Out{s, st}:
       hf(s, st, ho)
 
+def Laws.vals_preserves_wf(vals, st, h):
+  match vals:
+    case Nil{}: h
+    case Con{v, rest}:
+      Laws.out_bind_preserves_wf(
+        Compile.st_push(st, v),
+        s => st1 => Compile.out_bind(Compile.compile_vals(rest, st1), tail => st2 =>
+          Compile.Out{Compile.join_pair(s, ", ", tail), st2}),
+        Laws.push_preserves_wf(st, v, h),
+        s => st1 => h1 =>
+          Laws.out_bind_preserves_wf(
+            Compile.compile_vals(rest, st1),
+            tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
+            Laws.vals_preserves_wf(rest, st1, h1),
+            tail => st2 => h2 => h2))
+
+def Laws.in_vals_preserves_wf(neg, lhs, vals, st, h):
+  match vals:
+    case Nil{}: h
+    case Con{v, rest}:
+      Laws.out_wrap_preserves_wf(
+        Compile.compile_vals(Con{v, rest}, st),
+        "(" ++ lhs ++ Compile.render_in_op(neg),
+        "))",
+        Laws.vals_preserves_wf(Con{v, rest}, st, h))
+
 def Laws.expr_preserves_wf(e, st, h):
   match e:
     case Ast.EParam{v}:
@@ -59,6 +85,18 @@ def Laws.expr_preserves_wf(e, st, h):
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(", " IS NULL)", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EIsNotNull{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(", " IS NOT NULL)", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EIn{inner, vals}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_expr(inner, st),
+        lhs => st1 => Compile.compile_in_vals(False{}, lhs, vals, st1),
+        Laws.expr_preserves_wf(inner, st, h),
+        lhs => st1 => h1 => Laws.in_vals_preserves_wf(False{}, lhs, vals, st1, h1))
+    case Ast.ENotIn{inner, vals}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_expr(inner, st),
+        lhs => st1 => Compile.compile_in_vals(True{}, lhs, vals, st1),
+        Laws.expr_preserves_wf(inner, st, h),
+        lhs => st1 => h1 => Laws.in_vals_preserves_wf(True{}, lhs, vals, st1, h1))
     case Ast.ECoalesce{a, b}:
       Laws.out_bind_preserves_wf(
         Compile.compile_expr(a, st),
@@ -111,6 +149,7 @@ def Laws.expr_preserves_wf(e, st, h):
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "SUM(", ")", Laws.expr_preserves_wf(inner, st, h))
     case Ast.ECount{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "COUNT(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.ECountAll{}: h
     case Ast.EJsonExtract{doc, path}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(doc, st), "json_extract(", ", " ++ Compile.quote_lit(path) ++ ")", Laws.expr_preserves_wf(doc, st, h))
 
@@ -135,6 +174,24 @@ def Laws.exprs_preserves_wf(xs, st, h):
             tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
             Laws.exprs_preserves_wf(rest, st1, h1),
             tail => st2 => h2 => h2))
+
+def Laws.joins_preserves_wf(js, st, h):
+  match js:
+    case Nil{}: h
+    case Con{j, rest}:
+      match j:
+        case Ast.Join{kind, table, on}:
+          Laws.out_bind_preserves_wf(
+            Compile.compile_expr(on, st),
+            on_sql => st1 => Compile.out_bind(Compile.compile_joins(rest, st1), tail => st2 =>
+              Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}),
+            Laws.expr_preserves_wf(on, st, h),
+            on_sql => st1 => h1 =>
+              Laws.out_bind_preserves_wf(
+                Compile.compile_joins(rest, st1),
+                tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2},
+                Laws.joins_preserves_wf(rest, st1, h1),
+                tail => st2 => h2 => h2))
 
 def Laws.select_items_preserves_wf(xs, st, h):
   match xs:
@@ -234,28 +291,47 @@ def Laws.maybe_pred_preserves_wf(pre, mp, st, h):
 
 def Laws.select_preserves_wf(sq, st, h):
   match sq:
-    case Ast.SelectQuery{from, items, filter, order_by, limit}:
+    case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
       Laws.out_bind_preserves_wf(
         Compile.compile_select_items(items, st),
         item_sql => st1 =>
-          Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st1), where_sql => st2 =>
-            Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st2), limit_sql => st3 =>
-              Compile.Out{"SELECT " ++ item_sql ++ Compile.render_from_clause(from) ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql, st3})),
+          Compile.out_bind(Compile.compile_joins(joins, st1), join_sql => st2 =>
+            Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
+              Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
+                Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
+                  Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})))),
         Laws.select_items_preserves_wf(items, st, h),
         item_sql => st1 => h1 =>
           Laws.out_bind_preserves_wf(
-            Compile.compile_maybe_pred(" WHERE ", filter, st1),
-            where_sql => st2 =>
-              Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st2), limit_sql => st3 =>
-                Compile.Out{"SELECT " ++ item_sql ++ Compile.render_from_clause(from) ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql, st3}),
-            Laws.maybe_pred_preserves_wf(" WHERE ", filter, st1, h1),
-            where_sql => st2 => h2 =>
+            Compile.compile_joins(joins, st1),
+            join_sql => st2 =>
+              Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
+                Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
+                  Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
+                    Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}))),
+            Laws.joins_preserves_wf(joins, st1, h1),
+            join_sql => st2 => h2 =>
               Laws.out_bind_preserves_wf(
-                Compile.compile_maybe_expr(" LIMIT ", limit, st2),
-                limit_sql => st3 =>
-                  Compile.Out{"SELECT " ++ item_sql ++ Compile.render_from_clause(from) ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql, st3},
-                Laws.maybe_expr_preserves_wf(" LIMIT ", limit, st2, h2),
-                limit_sql => st3 => h3 => h3)))
+                Compile.compile_maybe_pred(" WHERE ", filter, st2),
+                where_sql => st3 =>
+                  Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
+                    Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
+                      Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})),
+                Laws.maybe_pred_preserves_wf(" WHERE ", filter, st2, h2),
+                where_sql => st3 => h3 =>
+                  Laws.out_bind_preserves_wf(
+                    Compile.compile_maybe_expr(" LIMIT ", limit, st3),
+                    limit_sql => st4 =>
+                      Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
+                        Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}),
+                    Laws.maybe_expr_preserves_wf(" LIMIT ", limit, st3, h3),
+                    limit_sql => st4 => h4 =>
+                      Laws.out_bind_preserves_wf(
+                        Compile.compile_maybe_expr(" OFFSET ", offset, st4),
+                        offset_sql => st5 =>
+                          Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5},
+                        Laws.maybe_expr_preserves_wf(" OFFSET ", offset, st4, h4),
+                        offset_sql => st5 => h5 => h5)))))
 
 def Laws.assigns_preserves_wf(xs, st, h):
   match xs:
@@ -328,6 +404,18 @@ def Laws.query_preserves_wf(q, st, h):
         where_sql => st1 => Compile.Out{"DELETE FROM " ++ Compile.quote_ident(table) ++ where_sql ++ Compile.render_returning(returning), st1},
         Laws.maybe_pred_preserves_wf(" WHERE ", filter, st, h),
         where_sql => st1 => h1 => h1)
+    case Ast.QWith{name, cte, body}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_select(cte, st),
+        cte_sql => st1 => Compile.out_bind(Compile.compile_query_st(body, st1), body_sql => st2 =>
+          Compile.Out{"WITH " ++ Compile.quote_ident(name) ++ " AS (" ++ cte_sql ++ ") " ++ body_sql, st2}),
+        Laws.select_preserves_wf(cte, st, h),
+        cte_sql => st1 => h1 =>
+          Laws.out_bind_preserves_wf(
+            Compile.compile_query_st(body, st1),
+            body_sql => st2 => Compile.Out{"WITH " ++ Compile.quote_ident(name) ++ " AS (" ++ cte_sql ++ ") " ++ body_sql, st2},
+            Laws.query_preserves_wf(body, st1, h1),
+            body_sql => st2 => h2 => h2))
     case Ast.QRaw{_, params}:
       Laws.append_params_preserves_wf(params, st, h)
 
@@ -350,4 +438,7 @@ def Laws.injection_isolated_in_param():
   {==}
 
 def Laws.ident_doubles_quotes():
+  {==}
+
+def Laws.empty_in_is_false():
   {==}

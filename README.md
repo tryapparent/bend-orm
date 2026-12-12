@@ -8,11 +8,12 @@ Eliminate hand-written SQL strings, positional `?1..?N` placeholder drift, and b
 
 | Module | Dependencies | Purpose |
 | --- | --- | --- |
-| `orm.bend` | `Base` only | Typed SQLite query builder (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ON CONFLICT`, `RETURNING`, subqueries, `json_extract`, `COALESCE`, `NULLIF`, `MAX`, `SUM`, etc.) + compiler to `SqlStmt{sql, params}` |
+| `orm.bend` | `Base` only | Typed SQLite query builder (`SELECT`, `DISTINCT`, `INNER`/`LEFT JOIN`, `IN`/`NOT IN`, `INSERT`, `UPDATE`, `DELETE`, `ON CONFLICT`, `RETURNING`, `LIMIT`/`OFFSET`, `COUNT(*)`, subqueries, `json_extract`, `COALESCE`, `NULLIF`, `MAX`, `SUM`, etc.) + compiler to `SqlStmt{sql, params}` |
+| `schema.bend` | `orm.bend` (`Base` only) | Drizzle/Kysely-style typed `Table` + `TextCol`/`NatCol`/`U32Col`/`BoolCol` descriptors shared across queries and row decoders |
 | `batch.bend` | `orm.bend`, `bend-kit-bytes`, `bend-kit-json` | Encodes queries/batches into Cloudflare D1 `{ "statements": [{ "sql", "params" }] }` JSON |
-| `decode.bend` | `bend-kit-bytes`, `bend-kit-json` | Parses D1 batch responses into `Data`-kinded (`&2`) `Row`/`Cell` values with typed `row_text`, `row_nat`, `row_u32`, `row_bool` lookups |
+| `decode.bend` | `bend-kit-bytes`, `bend-kit-json` | Parses D1 batch responses into `Data`-kinded (`&2`) `Row`/`Cell` values with string or typed-column (`get_text`, `get_nat`, `get_u32`, `get_bool`) lookups |
 | `d1.bend` | `batch.bend`, `decode.bend`, `bend-kit-http` | Native HTTP client (`exec_one_at`, `exec_batch_at`, `exec_batch_env`) for Cloudflare D1 batch gateways |
-| `LAWS.bend` & `PROOF.bend` | `Base` only | 23 machine-checked Bend2 proofs (parameter-count conservation over all ASTs, identifier quoting, injection isolation) |
+| `LAWS.bend` & `PROOF.bend` | `Base` only | 27 machine-checked Bend2 proofs (parameter-count conservation over all ASTs, empty `IN` safety, identifier quoting, injection isolation) |
 
 ## Quick Example
 
@@ -103,13 +104,24 @@ node scripts/verify.mjs
 ```
 
 This runs:
-1. Typechecking across all modules (`orm.bend`, `batch.bend`, `decode.bend`, `d1.bend`, `publish.bend`, `tests/integration.bend`)
-2. Full proof verification of all 23 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
+1. Typechecking across all modules (`orm.bend`, `schema.bend`, `batch.bend`, `decode.bend`, `d1.bend`, `publish.bend`, `tests/integration.bend`)
+2. Full proof verification of all 27 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
 3. Native Bend2-to-C-to-binary compilation (`clang -O3`) of `tests/integration.bend`
-4. Live end-to-end execution of 24 real SQLite/D1 statements (upserts, `COALESCE`, `NULLIF`, `MAX`, `json_extract` optimistic locking, correlated scalar/tuple subqueries, `RETURNING`, `DELETE`, SQL-injection isolation, and `Decode` row round-trips) over HTTP against SQLite.
+4. Live end-to-end execution of 30 real SQLite/D1 statements (typed `Table`/`Col` schemas, `INNER JOIN`, `IN` / empty `IN`, `COUNT(*)`, `LIMIT`/`OFFSET`, upserts, `COALESCE`, `NULLIF`, `MAX`, `json_extract` optimistic locking, correlated scalar/tuple subqueries, `RETURNING`, `DELETE`, SQL-injection isolation, and `Decode` row round-trips) over HTTP against SQLite.
 
-## Publishing to BendHub
+## Publishing to BendHub (CI/CD & Manual)
 
+### Automated CI/CD Release
+Push a 4-part BendHub version tag (or run the **Release to BendHub** workflow manually with a version input) once `BENDAI_KEY` is configured as a repository secret:
+
+```bash
+git tag v0.1.0.0
+git push origin v0.1.0.0
+```
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) runs `node scripts/verify.mjs`, publishes `publish.bend` to `hub.bend-lang.org` as `bend-orm@0.1.0.0`, verifies the published `0x...` content hash is reachable, and creates a GitHub Release with import snippets.
+
+### Manual Publish
 ```bash
 bend login
 bend publish.bend --publish bend-orm@0.1.0.0

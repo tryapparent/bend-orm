@@ -314,6 +314,18 @@ function setupSqlite() {
       created_ms INTEGER NOT NULL,
       updated_ms INTEGER NOT NULL
     ) STRICT;
+
+    CREATE TABLE autopilot_credit_settlements (
+      settlement_id TEXT PRIMARY KEY NOT NULL,
+      run_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      reserved_credits INTEGER NOT NULL,
+      deducted_credits INTEGER NOT NULL,
+      refunded_credits INTEGER NOT NULL,
+      settlement_state TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      settled_ms INTEGER NOT NULL
+    ) STRICT;
   `);
   return db;
 }
@@ -373,10 +385,10 @@ async function runLiveSqliteIntegration(binPath) {
     console.log("  [run]   native binary output:");
     for (const line of stdout.trim().split("\n")) console.log(`          ${line}`);
 
-    assert.match(stdout, /^OK seed sets=15$/m);
+    assert.match(stdout, /^OK seed sets=17$/m);
     assert.match(
       stdout,
-      /^DECODED span_id=sp-2 span_wf=ci\.yml walletId=w-1 microusd=400 claimed_pr=pr-1 rev0=0 rev1=1 stale_len=0 rec_key=ck-1 del_id=sp-2$/m,
+      /^DECODED span_id=sp-3 span_wf=lint\.yml walletId=w-1 microusd=400 claimed_pr=pr-1 rev0=0 rev1=1 stale_len=0 rec_key=ck-1 del_id=sp-2 join_run=ap-1 join_res=42 span_cnt=2 empty_in=0 paged_id=sp-3$/m,
     );
 
     // Assert exact SQLite state after all 24 statements executed over HTTP!
@@ -394,11 +406,12 @@ async function runLiveSqliteIntegration(binPath) {
     assert.equal(runRow.details, '{"d":1}');
     assert.equal(runRow.details_checked_ms, 30);
 
-    // SQL injection string safely stored verbatim; sp-2 deleted via DELETE ... RETURNING!
-    const spans = db.prepare("SELECT span_id, workflow_or_tool FROM agent_spans").all();
-    assert.equal(spans.length, 1);
+    // SQL injection string safely stored verbatim; sp-2 deleted via DELETE ... RETURNING, sp-1 + sp-3 remain!
+    const spans = db.prepare("SELECT span_id, workflow_or_tool FROM agent_spans ORDER BY ingested_ms ASC").all();
+    assert.equal(spans.length, 2);
     assert.equal(spans[0].span_id, "sp-1");
     assert.equal(spans[0].workflow_or_tool, "'; DROP TABLE agent_spans; --");
+    assert.equal(spans[1].span_id, "sp-3");
 
     // Pilot budget subquery admitted ck-1 (400 <= 500) and rejected ck-2 (400 + 200 > 500)!
     const reservations = db.prepare("SELECT creation_key, microusd FROM boat_spend_reservations").all();
@@ -434,7 +447,7 @@ async function runLiveSqliteIntegration(binPath) {
     assert.equal(ap.created_ms, 12345);
     assert.equal(ap.updated_ms, 12345);
 
-    assert.equal(executedSql.length, 24);
+    assert.equal(executedSql.length, 30);
     console.log(`  [sql]   all ${executedSql.length} generated SQLite statements verified against live SQLite`);
   } finally {
     server.close();
@@ -449,8 +462,10 @@ async function main() {
 
   for (const mod of [
     "src/ast.bend",
+    "src/schema.bend",
     "src/compile.bend",
     "orm.bend",
+    "schema.bend",
     "batch.bend",
     "decode.bend",
     "d1.bend",
