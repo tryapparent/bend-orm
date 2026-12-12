@@ -19,10 +19,10 @@ Eliminate hand-written SQL strings, positional `?1..?N` placeholder drift, and b
 
 ```bend
 import Base
-import bend-orm@0.1.0.0/src/ast.bend as Ast
-import bend-orm@0.1.0.0/orm.bend as Orm
-import bend-orm@0.1.0.0/d1.bend as D1
-import bend-orm@0.1.0.0/decode.bend as Decode
+import apparent-bend-orm@0.0.1.0/src/ast.bend as Ast
+import apparent-bend-orm@0.0.1.0/orm.bend as Orm
+import apparent-bend-orm@0.0.1.0/d1.bend as D1
+import apparent-bend-orm@0.0.1.0/decode.bend as Decode
 
 def upsert_span(span_id: String, repo_id: String, workflow: String, attempt: Nat, ingested_ms: Nat) -> Ast.Query:
   Orm.on_conflict_do_nothing(
@@ -111,20 +111,22 @@ This runs:
 
 ## Publishing to BendHub (CI/CD & Manual)
 
-### Automated CI/CD Release
-Push a 4-part BendHub version tag (or run the **Release to BendHub** workflow manually with a version input) once `BENDAI_KEY` is configured as a repository secret:
+> Note: BendHub reserves package names shorter than 12 characters for auction, so this repo publishes under **`apparent-bend-orm`**.
+
+### Automated CI/CD Release (SemVer)
+Push a standard SemVer tag (`vMAJOR.MINOR.PATCH`, starting at `v0.0.1`) or run the **Release to BendHub** workflow manually once `BENDAI_KEY` is configured as a repository secret:
 
 ```bash
-git tag v0.1.0.0
-git push origin v0.1.0.0
+git tag v0.0.1
+git push origin v0.0.1
 ```
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) runs `node scripts/verify.mjs`, publishes `publish.bend` to `hub.bend-lang.org` as `bend-orm@0.1.0.0`, verifies the published `0x...` content hash is reachable, and creates a GitHub Release with import snippets.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) automatically maps SemVer `vX.Y.Z` to BendHub's 4-part version `X.Y.Z.0` (e.g., `v0.0.1` → `apparent-bend-orm@0.0.1.0`), runs `node scripts/verify.mjs`, publishes `publish.bend` to `hub.bend-lang.org`, verifies the published `0x...` content hash is reachable, and creates a GitHub Release with import snippets.
 
 ### Manual Publish
 ```bash
 bend login
-bend publish.bend --publish bend-orm@0.1.0.0
+bend publish.bend --publish apparent-bend-orm@0.0.1.0
 ```
 
 ## License
