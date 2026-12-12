@@ -1,9 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -18,10 +15,12 @@ import {
 import http from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
-const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const manifestPath = join(rootDir, "scripts", "manifest.json");
+const execFileAsync = promisify(execFile);
+export const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const manifestPath = join(rootDir, "platform", "enablement", "bend", "manifest.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 
 const inputs = [
@@ -72,7 +71,7 @@ function writeBundle(dir, bundle) {
   }
 }
 
-async function ensureCompiler() {
+export async function ensureCompiler() {
   const candidates = [
     process.env.BEND_NATIVE_BUNDLE,
     join(rootDir, ".bend-cache", bundleKey),
@@ -125,7 +124,40 @@ function runBendScript(bundleDir, script, args, timeoutMs = 480_000) {
   );
 }
 
-function checkModule(bundleDir, relPath, { requireAllLawsFilled = false } = {}) {
+export async function loadBendPolicy(relPath) {
+  const bundleDir = await ensureCompiler();
+  const absPath = join(rootDir, relPath);
+  const hash = createHash("sha256")
+    .update(bundleKey)
+    .update(readFileSync(absPath))
+    .digest("hex")
+    .slice(0, 16);
+  const cacheDir = join(rootDir, ".bend-cache", "js");
+  mkdirSync(cacheDir, { recursive: true });
+  const outPath = join(cacheDir, `${hash}.mjs`);
+  if (!existsSync(outPath)) {
+    const script = `
+      import * as Bend from "./bend.ts";
+      import { js_lib } from "./comp.ts";
+      import { writeFileSync } from "node:fs";
+      const [input, output] = process.argv.slice(1);
+      const book = Bend.book_nil();
+      try {
+        await Bend.book_load(book, input, "", new Map());
+        Bend.book_valid(book, 0);
+        if (book.hols) throw Error("Incomplete Bend2 policy");
+        writeFileSync(output, js_lib(book, true));
+      } catch (error) {
+        console.error(error?.$ === "Err" ? Bend.err_show(error) : String(error));
+        process.exitCode = 1;
+      }
+    `;
+    runBendScript(bundleDir, script, [absPath, outPath]);
+  }
+  return (await import(pathToFileURL(outPath).href)).default;
+}
+
+export function checkModule(bundleDir, relPath, { requireAllLawsFilled = false } = {}) {
   const absPath = join(rootDir, relPath);
   const script = `
     import * as Bend from "./bend.ts";
@@ -160,7 +192,12 @@ function checkModule(bundleDir, relPath, { requireAllLawsFilled = false } = {}) 
   console.log(`  [check] ${relPath} -> ${out}`);
 }
 
-function compileNative(bundleDir, relPath, outDir, binName) {
+export function inspectForkSites(cSource) {
+  const matches = [...cSource.matchAll(/task_node\(\s*e\s*,\s*(FID_[A-Za-z0-9_]+_j\d+)\s*,/g)].map((m) => m[1]);
+  return [...new Set(matches)].filter((name) => !/^FID_0x[0-9a-f]{32}_/.test(name));
+}
+
+function compileNative(bundleDir, relPath, outDir, binName, { minForkSites = 1 } = {}) {
   const absSource = join(rootDir, relPath);
   const cPath = join(outDir, `${binName}.c`);
   const binPath = join(outDir, binName);
@@ -183,6 +220,12 @@ function compileNative(bundleDir, relPath, outDir, binName) {
   const t0 = performance.now();
   runBendScript(bundleDir, script, [absSource, cPath]);
   const bendMs = Math.round(performance.now() - t0);
+  const cSource = readFileSync(cPath, "utf8");
+  const forkSites = inspectForkSites(cSource);
+  assert.ok(
+    forkSites.length >= minForkSites,
+    `Parallelism check failed: found ${forkSites.length} first-party fork-join site(s) in ${relPath}, required >= ${minForkSites}`,
+  );
   const t1 = performance.now();
   execFileSync("clang", ["-std=c11", "-O3", cPath, "-lpthread", "-lm", "-ldl", "-o", binPath], {
     timeout: 300_000,
@@ -191,9 +234,9 @@ function compileNative(bundleDir, relPath, outDir, binName) {
   });
   const clangMs = Math.round(performance.now() - t1);
   console.log(
-    `  [build] ${relPath} -> ${binName} (bend=${bendMs}ms, clang=${clangMs}ms, bin=${statSync(binPath).size} bytes)`,
+    `  [build] ${relPath} -> ${binName} (bend=${bendMs}ms, clang=${clangMs}ms, forkSites=${forkSites.length} [${forkSites.join(", ")}], bin=${statSync(binPath).size} bytes)`,
   );
-  return binPath;
+  return { binPath, forkSites };
 }
 
 function verifyBendHubPackaging() {
@@ -388,10 +431,9 @@ async function runLiveSqliteIntegration(binPath) {
     assert.match(stdout, /^OK seed sets=17$/m);
     assert.match(
       stdout,
-      /^DECODED span_id=sp-3 span_wf=lint\.yml walletId=w-1 microusd=400 claimed_pr=pr-1 rev0=0 rev1=1 stale_len=0 rec_key=ck-1 del_id=sp-2 join_run=ap-1 join_res=42 span_cnt=2 empty_in=0 paged_id=sp-3$/m,
+      /^DECODED span_id=sp-3 span_wf=lint\.yml par_spans=3 walletId=w-1 microusd=400 claimed_pr=pr-1 rev0=0 rev1=1 stale_len=0 rec_key=ck-1 del_id=sp-2 join_run=ap-1 join_res=42 span_cnt=2 empty_in=0 paged_id=sp-3$/m,
     );
 
-    // Assert exact SQLite state after all 24 statements executed over HTTP!
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM github_workflow_completions").get().c, 1);
 
     const syncRow = db.prepare("SELECT * FROM github_actions_history_sync").get();
@@ -400,37 +442,31 @@ async function runLiveSqliteIntegration(binPath) {
     assert.equal(syncRow.scan_through_ms, 150);
     assert.equal(syncRow.scan_before_ms, null);
 
-    // COALESCE(excluded.details, github_actions_history_runs.details) preserved '{"d":1}'!
     const runRow = db.prepare("SELECT * FROM github_actions_history_runs").get();
     assert.equal(runRow.summary, '{"s":2}');
     assert.equal(runRow.details, '{"d":1}');
     assert.equal(runRow.details_checked_ms, 30);
 
-    // SQL injection string safely stored verbatim; sp-2 deleted via DELETE ... RETURNING, sp-1 + sp-3 remain!
     const spans = db.prepare("SELECT span_id, workflow_or_tool FROM agent_spans ORDER BY ingested_ms ASC").all();
     assert.equal(spans.length, 2);
     assert.equal(spans[0].span_id, "sp-1");
     assert.equal(spans[0].workflow_or_tool, "'; DROP TABLE agent_spans; --");
     assert.equal(spans[1].span_id, "sp-3");
 
-    // Pilot budget subquery admitted ck-1 (400 <= 500) and rejected ck-2 (400 + 200 > 500)!
     const reservations = db.prepare("SELECT creation_key, microusd FROM boat_spend_reservations").all();
     assert.equal(reservations.length, 1);
     assert.equal(reservations[0].creation_key, "ck-1");
 
-    // NULLIF + COALESCE + MAX on boat_cleanup_recovery!
     const rec = db.prepare("SELECT * FROM boat_cleanup_recovery").get();
     assert.equal(rec.sandbox_id, "sb-1");
     assert.equal(rec.operation_id, "op-9");
     assert.equal(rec.disposition, "verified");
     assert.equal(rec.updated_ms, 250);
 
-    // Sandbox journal optimistic lock incremented 0 -> 1 and rejected mismatched spec!
     const journal = db.prepare("SELECT revision, state_json FROM sandbox_journal").get();
     assert.equal(journal.revision, 1);
     assert.equal(JSON.parse(journal.state_json).step, 2);
 
-    // Merge queue claimed pr-1 (next_ms 100 <= 200) and finished it at 950; pr-2 untouched!
     const pr1 = db.prepare("SELECT next_ms, finished_ms FROM merge_observation_queue WHERE pull_request_id='pr-1'").get();
     assert.equal(pr1.next_ms, 900);
     assert.equal(pr1.finished_ms, 950);
@@ -438,7 +474,6 @@ async function runLiveSqliteIntegration(binPath) {
     assert.equal(pr2.next_ms, 500);
     assert.equal(pr2.finished_ms, null);
 
-    // Autopilot run inserted with static literals + U32 params!
     const ap = db.prepare("SELECT * FROM autopilot_runs").get();
     assert.equal(ap.run_id, "ap-1");
     assert.equal(ap.trigger_kind, "manual_signup");
@@ -455,35 +490,54 @@ async function runLiveSqliteIntegration(binPath) {
   }
 }
 
-async function main() {
-  console.log("=== bend-orm verification ===");
+async function runCli() {
+  const args = process.argv.slice(2);
+  const streamIdx = args.indexOf("--stream");
+  const stream = streamIdx >= 0 ? args[streamIdx + 1] : "all";
+  console.log(`=== bend-orm verification (stream=${stream}) ===`);
   verifyBendHubPackaging();
   const bundleDir = await ensureCompiler();
 
-  for (const mod of [
-    "src/ast.bend",
-    "src/schema.bend",
-    "src/compile.bend",
-    "orm.bend",
-    "schema.bend",
-    "batch.bend",
-    "decode.bend",
-    "d1.bend",
-    "publish.bend",
-    "tests/integration.bend",
-  ]) {
-    checkModule(bundleDir, mod);
+  if (stream === "compiler" || stream === "all") {
+    for (const mod of [
+      "compiler/ast.bend",
+      "compiler/schema.bend",
+      "compiler/parallel.bend",
+      "compiler/compile.bend",
+      "orm.bend",
+      "schema.bend",
+    ]) {
+      checkModule(bundleDir, mod);
+    }
+    checkModule(bundleDir, "PROOF.bend", { requireAllLawsFilled: true });
   }
-  checkModule(bundleDir, "PROOF.bend", { requireAllLawsFilled: true });
 
-  const scratch = mkdtempSync(join(rootDir, ".tmp-"));
-  try {
-    const binPath = compileNative(bundleDir, "tests/integration.bend", scratch, "integration");
-    await runLiveSqliteIntegration(binPath);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  if (stream === "d1" || stream === "all") {
+    for (const mod of ["d1/batch.bend", "d1/decode.bend", "d1/client.bend", "batch.bend", "decode.bend", "d1.bend"]) {
+      checkModule(bundleDir, mod);
+    }
   }
-  console.log("=== ALL CHECKS PASSED ===");
+
+  if (stream === "platform" || stream === "all") {
+    for (const mod of ["platform/enablement/git/policy.bend", "publish.bend", "platform/enablement/bend/integration.bend"]) {
+      checkModule(bundleDir, mod);
+    }
+  }
+
+  if (stream === "d1" || stream === "platform" || stream === "all") {
+    const scratch = mkdtempSync(join(rootDir, ".tmp-"));
+    try {
+      const { binPath } = compileNative(bundleDir, "platform/enablement/bend/integration.bend", scratch, "integration", {
+        minForkSites: 1,
+      });
+      await runLiveSqliteIntegration(binPath);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  console.log(`=== STREAM ${stream.toUpperCase()} PASSED ===`);
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCli();
+}

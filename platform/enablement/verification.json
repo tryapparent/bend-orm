@@ -1,0 +1,21 @@
+{
+  "inputs": [
+    "platform/",
+    ".githooks/",
+    ".github/",
+    "publish.bend",
+    "LICENSE",
+    "README.md",
+    "AGENTS.md"
+  ],
+  "checks": {
+    "platform-bend-toolchain": {
+      "command": "bash platform/enablement/verify.sh",
+      "expected": "Native Bend2 toolchain compiles cleanly, enforces fork-join parallelism, and passes all live SQLite integration assertions."
+    },
+    "platform-git-hooks": {
+      "command": "bash platform/enablement/verify.sh",
+      "expected": "Bend2-authored pre-commit and pre-push Git hooks pass all 5 synthetic repository policy scenarios."
+    }
+  }
+}

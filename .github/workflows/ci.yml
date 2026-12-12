@@ -18,5 +18,9 @@ jobs:
           node-version: "22"
       - name: Ensure clang is installed
         run: command -v clang >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y clang)
-      - name: Verify Bend2 types, formal proofs, native binary, and live SQLite integration
-        run: node scripts/verify.mjs
+      - name: Verify repository Git policy & hook suite
+        run: |
+          node platform/enablement/git/pre-commit.mjs --tree HEAD
+          node platform/enablement/git/verify.mjs
+      - name: Verify all value streams (compiler + d1 + platform, 27 proofs, fork-join C & live SQLite)
+        run: node platform/enablement/bend/verify.mjs --stream all

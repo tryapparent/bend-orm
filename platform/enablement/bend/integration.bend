@@ -1,11 +1,11 @@
 import Base
-import ../src/ast.bend as Ast
-import ../src/schema.bend as S
-import ../orm.bend as Orm
-import ../schema.bend as Schema
-import ../batch.bend as Batch
-import ../decode.bend as Decode
-import ../d1.bend as D1
+import ../../../compiler/ast.bend as Ast
+import ../../../compiler/schema.bend as S
+import ../../../orm.bend as Orm
+import ../../../schema.bend as Schema
+import ../../../d1/batch.bend as Batch
+import ../../../d1/decode.bend as Decode
+import ../../../d1/client.bend as D1
 
 # Typed table & column definitions (Drizzle / Kysely style).
 def tbl_autopilot_runs() -> S.Table:
@@ -394,6 +394,7 @@ def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U
         case Decode.BatchOk{sets}:
           +r_ok : Decode.BatchResponse = Decode.BatchOk{sets}
           +spans : List<&2, Decode.Row> = Decode.result_rows(r_ok, 0n)
+          span_ids : List<&2, String> = Decode.par_map_rows(~String, ~r => Decode.row_text_or(r, "span_id", ""), spans)
           +resv : List<&2, Decode.Row> = Decode.result_rows(r_ok, 1n)
           claimed : List<&2, Decode.Row> = Decode.result_rows(r_ok, 2n)
           j_ins : List<&2, Decode.Row> = Decode.result_rows(r_ok, 3n)
@@ -408,6 +409,7 @@ def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U
           IO.print("DECODED"
             ++ " span_id=" ++ first_row_text(spans, "span_id")
             ++ " span_wf=" ++ first_row_text(spans, "workflow_or_tool")
+            ++ " par_spans=" ++ Nat.show(List.length(&2, String, span_ids))
             ++ " walletId=" ++ first_row_text(resv, "walletId")
             ++ " microusd=" ++ first_row_nat(resv, "microusd")
             ++ " claimed_pr=" ++ first_row_text(claimed, "pull_request_id")

@@ -1,0 +1,19 @@
+{
+  "stream": "Platform",
+  "features": [
+    {
+      "id": "platform-bend-toolchain",
+      "name": "Pinned Bend2 native compiler, parallel fork-join enforcer, and SQLite harness",
+      "entryPoint": "Run bash platform/enablement/verify.sh to verify native compilation, first-party fork-join sites, and live SQLite/D1 tests.",
+      "expectedResult": "Pinned Bend2 2.0.41 verifies all modules, enforces >= 1 first-party task_node fork site, and passes all 30 live SQLite statements.",
+      "verification": "platform/enablement/verification.json#platform-bend-toolchain"
+    },
+    {
+      "id": "platform-git-hooks",
+      "name": "Bend2-authored pre-commit and pre-push Git hooks",
+      "entryPoint": "Install via node platform/enablement/git/install.mjs and test via node platform/enablement/git/verify.mjs.",
+      "expectedResult": "Pre-commit enforces single-stream scope, Bend2-first policy, directory width, source size, and BendHub packaging; pre-push runs affected value streams.",
+      "verification": "platform/enablement/verification.json#platform-git-hooks"
+    }
+  ]
+}

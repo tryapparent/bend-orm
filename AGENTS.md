@@ -1,27 +1,23 @@
 # AGENTS.md
 
-## Scope & Rules
-- Public MIT Bend2 package (`tryapparent/bend-orm`, published on BendHub as `apparent-bend-orm`).
-- Write all library code in **Bend2**; keep `scripts/verify.mjs` zero-dependency Node >= 22.18 (`node:sqlite` + `--experimental-transform-types`).
-- Keep `orm.bend`, `schema.bend`, `LAWS.bend`, and `PROOF.bend` pure (`Base` only, zero `@unsafe` or foreign effects).
-- Keep `d1.bend` (HTTP transport via `bend-kit-http`) isolated from the pure core.
-- Never interpolate user values into SQL strings — all user data enters via `Ast.Val` (`?1..?N`), identifiers via `quote_ident`, static literals via `quote_lit`.
+1. You are only done when changes are verified and green on CI/CD.
+2. All library and policy code must be written in **Bend2**, structured for **parallel execution** using balanced fork-join trees (`compiler/parallel.bend`, `a b = f(left) f(right)`); migrate what you touch.
+3. Follow **Value Stream-Aligned Architecture** (Team Topologies): flat value streams at repo root (`compiler/`, `d1/`, `platform/`), each with `features.json`, `enablement/verification.json`, and `enablement/verify.sh`. Keep commits scoped to one value stream.
+4. Credentials live in 1Password (`Hermes` vault); never print secrets.
 
-## Architecture & Bend2 Native Constraints
-- `src/ast.bend` → `src/schema.bend` → `src/compile.bend` is a strictly layered DAG (no mutual def cycles).
-- Keep `Ast.Expr` directly structurally recursive (no `List<&2, Expr>`) so `compile_expr` terminates structurally and `PROOF.bend` stays simple.
-- Keep `Ast.Query` recursive (via `QWith`) so `comp.ts` boxes it to 1 word; unboxed multi-word `Query` values trip `comp.ts`'s `WIDE = 247` frame limit in large D1 batches.
-- Every new AST/compiler construct must preserve `st_wf` (`next == 1 + len(params)`) in `LAWS.bend` and `PROOF.bend`, and be exercised against live SQLite in `tests/integration.bend` + `scripts/verify.mjs`.
-- Re-export any new public module in `publish.bend` so BendHub bundles it.
+## Architecture & Native Constraints
+- `compiler/` — pure SQLite AST, typed `Table`/`Col` schemas, fork-join parallel batch compiler (`par_compile_all`), and `LAWS.bend`/`PROOF.bend` (`Base` only, zero `@unsafe` or foreign effects).
+- `d1/` — Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`), and native HTTP client (`bend-kit-http`).
+- `platform/` — pinned Bend2 2.0.41 toolchain, static fork-join parallelism enforcer (`>= 1` first-party `task_node`), live SQLite integration suite, and Bend2-authored Git hooks (`platform/enablement/git/policy.bend`).
+- Keep `Ast.Expr` directly structurally recursive (no `List<&2, Expr>`) and `Ast.Query` recursive (via `QWith`) so `comp.ts` boxes `Query` to 1 word and never hits `WIDE = 247` in large batches.
+- Never interpolate user values into SQL text — values enter strictly through `Ast.Val` (`?1..?N`), identifiers via `quote_ident`, static literals via `quote_lit`.
+- Every AST/compiler change must extend `LAWS.bend`/`PROOF.bend` (`0 TODOs`, `0 unfilled laws`) and pass live SQLite integration.
+- Keep `SPDX-License-Identifier: MIT` in the top 5 lines of `LICENSE` and `README.md` under 64 KiB (BendHub limits).
 
-## Packaging & Releases
-- Keep `SPDX-License-Identifier: MIT` within the first 5 lines of `LICENSE` and `README.md` under 64 KiB (BendHub limits).
-- Releases use SemVer tags (`vX.Y.Z`), which `.github/workflows/release.yml` maps to BendHub 4-part versions (`apparent-bend-orm@X.Y.Z.0`) using `secrets.BENDAI_KEY` (backed up in 1Password `Hermes` vault).
-- Downstream repos like Plow can pin commits directly via GitHub raw SHA-256 digests so development never blocks on BendHub releases.
-
-## Verification
-Run before every commit/push:
+## Local Setup & Verification
 ```bash
-node scripts/verify.mjs
+node platform/enablement/git/install.mjs   # activates .githooks/pre-commit & pre-push
+node platform/enablement/git/verify.mjs    # tests Bend2 Git policy hooks
+node platform/enablement/bend/verify.mjs   # runs all streams, 27 proofs, fork-join check & live SQLite
 ```
-(Optionally set `BEND_NATIVE_BUNDLE` to reuse a local cached Bend2 2.0.41 bundle.) CI (`.github/workflows/ci.yml`) must pass on `main`.
+SemVer tags (`vX.Y.Z`) publish `apparent-bend-orm@X.Y.Z.0` to `hub.bend-lang.org` via `.github/workflows/release.yml`.

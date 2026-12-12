@@ -58,8 +58,11 @@ jobs:
           echo "hub_version=$HUB_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$SEMVER" >> "$GITHUB_OUTPUT"
 
-      - name: Run full verification suite (types, 27 proofs, native binary, live SQLite)
-        run: node scripts/verify.mjs
+      - name: Run full verification suite (policy, hooks, 27 proofs, parallel fork-join, native SQLite)
+        run: |
+          node platform/enablement/git/pre-commit.mjs --tree HEAD
+          node platform/enablement/git/verify.mjs
+          node platform/enablement/bend/verify.mjs --stream all
 
       - name: Publish to hub.bend-lang.org
         id: publish

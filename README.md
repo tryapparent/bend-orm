@@ -4,16 +4,15 @@ A pure, typed SQLite query builder, Cloudflare D1 batch encoder/decoder, and for
 
 Eliminate hand-written SQL strings, positional `?1..?N` placeholder drift, and boilerplate affine JSON row decoding.
 
-## Modules
+## Value Stream Architecture
 
-| Module | Dependencies | Purpose |
-| --- | --- | --- |
-| `orm.bend` | `Base` only | Typed SQLite query builder (`SELECT`, `DISTINCT`, `INNER`/`LEFT JOIN`, `IN`/`NOT IN`, `INSERT`, `UPDATE`, `DELETE`, `ON CONFLICT`, `RETURNING`, `LIMIT`/`OFFSET`, `COUNT(*)`, subqueries, `json_extract`, `COALESCE`, `NULLIF`, `MAX`, `SUM`, etc.) + compiler to `SqlStmt{sql, params}` |
-| `schema.bend` | `orm.bend` (`Base` only) | Drizzle/Kysely-style typed `Table` + `TextCol`/`NatCol`/`U32Col`/`BoolCol` descriptors shared across queries and row decoders |
-| `batch.bend` | `orm.bend`, `bend-kit-bytes`, `bend-kit-json` | Encodes queries/batches into Cloudflare D1 `{ "statements": [{ "sql", "params" }] }` JSON |
-| `decode.bend` | `bend-kit-bytes`, `bend-kit-json` | Parses D1 batch responses into `Data`-kinded (`&2`) `Row`/`Cell` values with string or typed-column (`get_text`, `get_nat`, `get_u32`, `get_bool`) lookups |
-| `d1.bend` | `batch.bend`, `decode.bend`, `bend-kit-http` | Native HTTP client (`exec_one_at`, `exec_batch_at`, `exec_batch_env`) for Cloudflare D1 batch gateways |
-| `LAWS.bend` & `PROOF.bend` | `Base` only | 27 machine-checked Bend2 proofs (parameter-count conservation over all ASTs, empty `IN` safety, identifier quoting, injection isolation) |
+Organized around flat **Value Stream-Aligned** modules (Team Topologies), each with `features.json`, `enablement/verification.json`, and `enablement/verify.sh`:
+
+| Value Stream | BendHub Facades | Dependencies | Purpose |
+| --- | --- | --- | --- |
+| `compiler/` | `orm.bend`, `schema.bend`, `LAWS.bend`, `PROOF.bend` | `Base` only | Pure SQLite AST, typed `Table`/`Col` schemas, balanced fork-join parallel batch compilation (`par_compile_all`), and 27 machine-checked proofs |
+| `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`), and native HTTP gateway client |
+| `platform/` | — | Node >= 22.18, `clang` | Pinned Bend2 2.0.41 toolchain, static fork-join parallelism enforcer (`task_node`), live SQLite integration suite, and Bend2-authored Git hooks (`.githooks/pre-commit`, `.githooks/pre-push`) |
 
 ## Quick Example
 
@@ -95,19 +94,24 @@ def run(repo_id: String) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
 3. **Explicit raw-SQL escape hatch** *(SQLx, Kysely, Drizzle)* — `Orm.raw(sql, params)` guarantees you never hit a brick wall on vendor-specific SQL.
 4. **No hidden magic** — no implicit change tracking, no lazy-loaded associations, no reflection, and no opaque runtime query engine.
 
-## Verification
+## Verification & Git Hooks
 
 Requires Node.js >= 22.18 (for built-in `node:sqlite` and `--experimental-transform-types`) and `clang`:
 
 ```bash
-node scripts/verify.mjs
+node platform/enablement/git/install.mjs   # activate .githooks/pre-commit & pre-push
+node platform/enablement/git/verify.mjs    # verify Bend2 Git policy hooks
+node platform/enablement/bend/verify.mjs   # verify all streams, 27 proofs, fork-join sites & live SQLite
 ```
 
-This runs:
-1. Typechecking across all modules (`orm.bend`, `schema.bend`, `batch.bend`, `decode.bend`, `d1.bend`, `publish.bend`, `tests/integration.bend`)
-2. Full proof verification of all 27 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
-3. Native Bend2-to-C-to-binary compilation (`clang -O3`) of `tests/integration.bend`
-4. Live end-to-end execution of 30 real SQLite/D1 statements (typed `Table`/`Col` schemas, `INNER JOIN`, `IN` / empty `IN`, `COUNT(*)`, `LIMIT`/`OFFSET`, upserts, `COALESCE`, `NULLIF`, `MAX`, `json_extract` optimistic locking, correlated scalar/tuple subqueries, `RETURNING`, `DELETE`, SQL-injection isolation, and `Decode` row round-trips) over HTTP against SQLite.
+Or run any value stream individually: `bash compiler/enablement/verify.sh`, `bash d1/enablement/verify.sh`, `bash platform/enablement/verify.sh`.
+
+This verifies:
+1. Bend2-authored Git policy (`platform/enablement/git/policy.bend`: single-stream commit scope, Bend2-first source rule, directory width, source size budget, BendHub `LICENSE`/`README.md` caps)
+2. Typechecking across all modules (`compiler/*`, `d1/*`, root facades, `publish.bend`, `platform/enablement/bend/integration.bend`)
+3. Full proof verification of all 27 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
+4. Static parallel fork-join enforcement (`>= 1` first-party `task_node` fork site in generated C) + native `clang -O3` build
+5. Live end-to-end execution of 30 real SQLite/D1 statements over HTTP against SQLite.
 
 ## Publishing to BendHub (CI/CD & Manual)
 
