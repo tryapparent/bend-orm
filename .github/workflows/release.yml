@@ -1,0 +1,112 @@
+name: Release to BendHub
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "4-part BendHub version (e.g. 0.1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Ensure clang is installed
+        run: command -v clang >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y clang)
+
+      - name: Resolve and validate BendHub version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION="${REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid BendHub version: $VERSION (expected 4-part version like 0.1.0.0)" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run full verification suite (types, 27 proofs, native binary, live SQLite)
+        run: node scripts/verify.mjs
+
+      - name: Publish bend-orm to hub.bend-lang.org
+        id: publish
+        env:
+          BENDAI_KEY: ${{ secrets.BENDAI_KEY }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BENDAI_KEY" ]; then
+            echo "Missing secrets.BENDAI_KEY (run 'bend login' locally and set repo secret BENDAI_KEY)" >&2
+            exit 1
+          fi
+          BUNDLE_DIR=$(ls -1d .bend-cache/* | head -n 1)
+          mkdir -p -m 700 "$HOME/.bend"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path.home() / ".bend" / "bendai.json"
+          p.write_text(json.dumps({"key": os.environ["BENDAI_KEY"], "login": ""}) + "\n")
+          p.chmod(0o600)
+          PY
+          trap 'rm -f "$HOME/.bend/bendai.json"' EXIT
+          OUT=$(BEND_NO_TELEMETRY=1 BEND_LIB="$BUNDLE_DIR/bend-lib" \
+            bun "$BUNDLE_DIR/main.ts" publish.bend --publish "bend-orm@${VERSION}" | tee /dev/stderr)
+          HASH=$(printf '%s\n' "$OUT" | grep -Eo '^0x[0-9a-f]{32}$' | head -n 1)
+          if [ -z "$HASH" ]; then
+            echo "Failed to parse published BendHub hash" >&2
+            exit 1
+          fi
+          curl -fsSL "https://hub.bend-lang.org/${HASH}/orm.bend" >/dev/null
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          HASH: ${{ steps.publish.outputs.hash }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          Published **\`bend-orm@${VERSION}\`** to [BendHub](https://hub.bend-lang.org).
+
+          ### Import by version
+          \`\`\`bend
+          import bend-orm@${VERSION}/orm.bend as Orm
+          import bend-orm@${VERSION}/schema.bend as Schema
+          import bend-orm@${VERSION}/batch.bend as Batch
+          import bend-orm@${VERSION}/decode.bend as Decode
+          import bend-orm@${VERSION}/d1.bend as D1
+          \`\`\`
+
+          ### Immutable content hash
+          - Hash: \`${HASH}\`
+          - Entry: \`https://hub.bend-lang.org/${HASH}/orm.bend\`
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --title "bend-orm ${TAG}" --notes-file release-notes.md --target "${GITHUB_SHA}"
+          fi
