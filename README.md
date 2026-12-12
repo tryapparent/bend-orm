@@ -61,6 +61,39 @@ def run(repo_id: String) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
 - **Identifier & literal quoting**: Every table/column/alias identifier is double-quoted (`"..."`, doubling internal `"`), and static string literals are single-quoted (`'...'`, doubling internal `'`).
 - **Injection isolation**: User values enter exclusively through `Val` (`EParam`), which always compiles to `?N` placeholders with values isolated in `params`.
 
+## Reference ORMs & Design Inspiration
+
+`bend-orm` draws from the strongest patterns across widely used and well-loved ORMs and typed SQL builders, while intentionally avoiding traditional ORM footguns (implicit change tracking, lazy-loaded N+1 queries, opaque runtime query engines, and reflection).
+
+### Mainstream Reference Collection
+
+| Library | Language | Category | What Developers Love | Pitfalls to Avoid |
+| --- | --- | --- | --- | --- |
+| [**Drizzle ORM**](https://github.com/drizzle-team/drizzle-orm) | TypeScript | Code-first ORM + SQL-like builder | "If you know SQL, you know Drizzle"; 1:1 SQL surface, tiny footprint, great edge/serverless cold starts | Weak compile-time clause rejection compared to a typed AST; migration diffing rough edges |
+| [**Kysely**](https://github.com/kysely-org/kysely) | TypeScript | Pure type-safe SQL query builder | Zero magic, immutable composable AST, exact type inference across joins/aliases/CTEs/subqueries | Bring-your-own schema/migrations; verbose for boilerplate CRUD |
+| [**Prisma**](https://github.com/prisma/prisma) | TypeScript | Schema-first ORM + migrations | Best-in-class onboarding, single declarative schema contract, ergonomic nested writes & migrations | Heavy query-engine runtime/cold starts; awkward escape hatch for complex analytical SQL |
+| [**SQLx**](https://github.com/transact-rs/sqlx) | Rust | Async SQL toolkit | Real SQL checked against the live/cached DB schema at compile time; zero ORM abstraction tax | No relation-graph layer; compile-time DB/offline cache maintenance; dynamic filtering is clunky |
+| [**Diesel**](https://github.com/diesel-rs/diesel) | Rust | Compile-time type-safe DSL & ORM | Strongest compile-time relational checks in mainstream systems languages; zero-cost runtime | Cryptic trait-bound compiler errors; dynamic queries require boxing (`into_boxed()`) |
+| [**SeaORM / SeaQuery**](https://github.com/SeaQL/sea-orm) ([SeaQuery](https://github.com/SeaQL/sea-query)) | Rust | Layered ORM over pure SQL AST | Clean separation between a dialect-neutral SQL AST (`SeaQuery`) and higher-level entities (`SeaORM`) | More checks deferred to runtime than Diesel; verbose `ActiveModel` (`Set`/`NotSet`) updates |
+| [**sqlc**](https://github.com/sqlc-dev/sqlc) | Go (+ multi-lang) | SQL-first static code generator | Write plain `.sql` migrations + queries, generate zero-overhead typed functions; DBA & LLM friendly | Dynamic optional filters require SQL workarounds; external codegen loop |
+| [**Ecto**](https://github.com/elixir-ecto/ecto) | Elixir | Functional data mapper + query DSL | Complete separation of pure data (`Query`, `Changeset`) from I/O (`Repo`); zero hidden N+1 queries | Verbose multi-step transactions (`Ecto.Multi`); explicit preloads surprise ActiveRecord users |
+| [**SQLAlchemy 2.0**](https://github.com/sqlalchemy/sqlalchemy) | Python | Dual-layer SQL Core + Data Mapper | Unified `select()` expression AST + native `Mapped[T]` typing; supports full SQL (CTEs, windows) | Tuple-vs-scalar `Row` traps; large legacy 1.x vs. 2.x idiom split |
+| [**EF Core + LINQ**](https://github.com/dotnet/efcore) | C# / .NET | Language-integrated ORM + Unit of Work | Native expression-tree readability, IDE refactoring, composable `IQueryable<T>` | Default change-tracking overhead (`.AsNoTracking()`), lazy-loading N+1, opaque generated SQL |
+| [**Ent**](https://github.com/ent/ent) | Go | Graph-oriented schema-as-code ORM | Strongly typed graph traversals and safe large-scale schema refactors | Heavy codegen footprint for small services |
+
+### Functional & Strongly-Typed Precedents
+
+- [**Rel8**](https://github.com/circuithub/rel8) / [**Opaleye**](https://github.com/tomjaguarpaw/haskell-opaleye) (*Haskell*) — Higher-Kinded Data (`Row f`) so a single schema definition serves as query expressions, decoded records, and null-lifted `LEFT JOIN` targets.
+- [**Doobie**](https://github.com/typelevel/doobie) & [**ZIO Quill**](https://github.com/zio/zio-quill) (*Scala*) — Pure composable DB programs (`ConnectionIO[A]`) decoupled from execution, and compile-time SQL translation.
+- [**Caqti**](https://github.com/paurkedal/ocaml-caqti) & [**Petrol**](https://github.com/Gbury/petrol) (*OCaml*) — Typed parameter/result combinators and GADT-checked SQL DSLs.
+
+### Principles Carried Into `bend-orm`
+
+1. **Pure queries, explicit I/O boundary** *(Ecto, Doobie)* — `orm.bend` builds immutable `Ast.Query` values with zero side effects; execution happens only at `d1.bend` (`IO`).
+2. **SQL-shaped, parameterized AST separated from transport** *(Drizzle, Kysely, SeaQuery)* — queries mirror SQL 1:1 and compile to `SqlStmt{sql, params}` with automatic `?1..?N` numbering and a proven parameter-count invariant (`LAWS.bend` / `PROOF.bend`).
+3. **Explicit raw-SQL escape hatch** *(SQLx, Kysely, Drizzle)* — `Orm.raw(sql, params)` guarantees you never hit a brick wall on vendor-specific SQL.
+4. **No hidden magic** — no implicit change tracking, no lazy-loaded associations, no reflection, and no opaque runtime query engine.
+
 ## Verification
 
 Requires Node.js >= 22.18 (for built-in `node:sqlite` and `--experimental-transform-types`) and `clang`:
