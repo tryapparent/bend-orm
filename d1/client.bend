@@ -2,6 +2,7 @@ import Base
 import bend-kit-http@0.45.1.6/http.bend as Http
 import bend-kit-http@0.45.1.6/pure.bend as Pure
 import ../compiler/ast.bend as Ast
+import ../compiler/migrate.bend as Mig
 import ./batch.bend as Batch
 import ./decode.bend as Decode
 
@@ -65,3 +66,23 @@ def exec_batch_env(env_var: String, fallback_url: String, qs: List<&2, Ast.Query
 
 def exec_one_env(env_var: String, fallback_url: String, q: Ast.Query) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
   exec_batch_env(env_var, fallback_url, [q])
+
+def exec_migration_at(url: String, m: Mig.Migration) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
+  do IO<Result<&2, &2, String, Decode.BatchResponse>>:
+    res : Result<&1, &1, Pure.Err, Pure.Res> <- post_batch(url, Batch.encode_migration_batch(m))
+    IO.pure(Result<&2, &2, String, Decode.BatchResponse>, decode_http_res(res))
+
+def exec_migrations_at(url: String, ms: List<&2, Mig.Migration>) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
+  do IO<Result<&2, &2, String, Decode.BatchResponse>>:
+    res : Result<&1, &1, Pure.Err, Pure.Res> <- post_batch(url, Batch.encode_migrations_batch(ms))
+    IO.pure(Result<&2, &2, String, Decode.BatchResponse>, decode_http_res(res))
+
+def exec_migration_env(env_var: String, fallback_url: String, m: Mig.Migration) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
+  do IO<Result<&2, &2, String, Decode.BatchResponse>>:
+    url : String <- env_or(env_var, fallback_url)
+    exec_migration_at(url, m)
+
+def exec_migrations_env(env_var: String, fallback_url: String, ms: List<&2, Mig.Migration>) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
+  do IO<Result<&2, &2, String, Decode.BatchResponse>>:
+    url : String <- env_or(env_var, fallback_url)
+    exec_migrations_at(url, ms)
