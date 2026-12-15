@@ -1,11 +1,21 @@
 import Base
 import ./compiler/ast.bend as Ast
 import ./compiler/compile.bend as Compile
+import ./compiler/ddl.bend as Ddl
+import ./compiler/migrate.bend as Mig
 import ./orm.bend as Orm
 import ./LAWS.bend as Laws
 
-def Laws.init_wf():
-  {==}
+def Laws.init_wf(): {==}
+def Laws.quote_ident_prefixed(name): {==}
+def Laws.quote_lit_prefixed(s): {==}
+def Laws.injection_isolated_in_param(): {==}
+def Laws.ident_doubles_quotes(): {==}
+def Laws.empty_in_is_false(): {==}
+def Laws.create_table_strict_sql(): {==}
+def Laws.create_partial_index_sql(): {==}
+def Laws.migration_filename_format(): {==}
+def Laws.nullif_and_upsert_sql(): {==}
 
 def Laws.push_preserves_wf(st, v, h):
   match st:
@@ -67,8 +77,10 @@ def Laws.expr_preserves_wf(e, st, h):
     case Ast.ECol{_}: h
     case Ast.EQual{_, _}: h
     case Ast.EExcluded{_}: h
+    case Ast.ELitNull{}: h
     case Ast.ELitText{_}: h
     case Ast.ELitNat{_}: h
+    case Ast.ELitInt{_, _}: h
     case Ast.EBin{op, left, right}:
       Laws.out_bind_preserves_wf(
         Compile.compile_expr(left, st),
@@ -81,6 +93,27 @@ def Laws.expr_preserves_wf(e, st, h):
             rs => st2 => Compile.Out{"(" ++ ls ++ Compile.render_op(op) ++ rs ++ ")", st2},
             Laws.expr_preserves_wf(right, st1, h1),
             rs => st2 => h2 => h2))
+    case Ast.ENot{inner}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(NOT ", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EBetween{inner, low, high}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_expr(inner, st),
+        se => st1 => Compile.out_bind(Compile.compile_expr(low, st1), slo => st2 =>
+          Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 =>
+            Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3})),
+        Laws.expr_preserves_wf(inner, st, h),
+        se => st1 => h1 =>
+          Laws.out_bind_preserves_wf(
+            Compile.compile_expr(low, st1),
+            slo => st2 => Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 =>
+              Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3}),
+            Laws.expr_preserves_wf(low, st1, h1),
+            slo => st2 => h2 =>
+              Laws.out_bind_preserves_wf(
+                Compile.compile_expr(high, st2),
+                shi => st3 => Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3},
+                Laws.expr_preserves_wf(high, st2, h2),
+                shi => st3 => h3 => h3)))
     case Ast.EIsNull{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(", " IS NULL)", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EIsNotNull{inner}:
@@ -97,6 +130,18 @@ def Laws.expr_preserves_wf(e, st, h):
         lhs => st1 => Compile.compile_in_vals(True{}, lhs, vals, st1),
         Laws.expr_preserves_wf(inner, st, h),
         lhs => st1 => h1 => Laws.in_vals_preserves_wf(True{}, lhs, vals, st1, h1))
+    case Ast.EInLit{inner, lits}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_expr(inner, st),
+        lhs => st1 => Compile.Out{Compile.render_in_lits(False{}, lhs, lits), st1},
+        Laws.expr_preserves_wf(inner, st, h),
+        lhs => st1 => h1 => h1)
+    case Ast.ENotInLit{inner, lits}:
+      Laws.out_bind_preserves_wf(
+        Compile.compile_expr(inner, st),
+        lhs => st1 => Compile.Out{Compile.render_in_lits(True{}, lhs, lits), st1},
+        Laws.expr_preserves_wf(inner, st, h),
+        lhs => st1 => h1 => h1)
     case Ast.ECoalesce{a, b}:
       Laws.out_bind_preserves_wf(
         Compile.compile_expr(a, st),
@@ -150,6 +195,10 @@ def Laws.expr_preserves_wf(e, st, h):
     case Ast.ECount{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "COUNT(", ")", Laws.expr_preserves_wf(inner, st, h))
     case Ast.ECountAll{}: h
+    case Ast.ELength{inner}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "length(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EJsonValid{inner}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "json_valid(", ")", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EJsonExtract{doc, path}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(doc, st), "json_extract(", ", " ++ Compile.quote_lit(path) ++ ")", Laws.expr_preserves_wf(doc, st, h))
 
@@ -428,17 +477,97 @@ def Laws.compile_all_length(qs):
         List.length(&2, Ast.Query, rest),
         Laws.compile_all_length(rest))
 
-def Laws.quote_ident_prefixed(name):
-  {==}
+def Laws.col_constraint_preserves_wf(c, st, h):
+  match c:
+    case Ddl.CNotNull{}: h
+    case Ddl.CPrimaryKey{}: h
+    case Ddl.CUnique{}: h
+    case Ddl.CDefault{_}: h
+    case Ddl.CReferences{_, _, _, _}: h
+    case Ddl.CCheck{expr}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(expr, st), "CHECK (", ")", Laws.expr_preserves_wf(expr, st, h))
 
-def Laws.quote_lit_prefixed(s):
-  {==}
+def Laws.col_constraints_preserves_wf(cs, st, h):
+  match cs:
+    case Nil{}: h
+    case Con{c, rest}:
+      Laws.out_bind_preserves_wf(Ddl.compile_col_constraint(c, st),
+        s => st1 => Compile.out_bind(Ddl.compile_col_constraints(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, " ", tail), st2}),
+        Laws.col_constraint_preserves_wf(c, st, h),
+        s => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_col_constraints(rest, st1),
+          tail => st2 => Compile.Out{Compile.join_pair(s, " ", tail), st2},
+          Laws.col_constraints_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
 
-def Laws.injection_isolated_in_param():
-  {==}
+def Laws.col_def_preserves_wf(cd, st, h):
+  match cd:
+    case Ddl.ColDef{name, col_type, constraints}:
+      head : String = Compile.quote_ident(name) ++ " " ++ Ddl.render_col_type(col_type)
+      Laws.out_bind_preserves_wf(Ddl.compile_col_constraints(constraints, st),
+        csql => st1 => Compile.Out{Compile.join_pair(head, " ", csql), st1},
+        Laws.col_constraints_preserves_wf(constraints, st, h), csql => st1 => h1 => h1)
 
-def Laws.ident_doubles_quotes():
-  {==}
+def Laws.col_defs_preserves_wf(cds, st, h):
+  match cds:
+    case Nil{}: h
+    case Con{cd, rest}:
+      Laws.out_bind_preserves_wf(Ddl.compile_col_def(cd, st),
+        s => st1 => Compile.out_bind(Ddl.compile_col_defs(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}),
+        Laws.col_def_preserves_wf(cd, st, h),
+        s => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_col_defs(rest, st1),
+          tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
+          Laws.col_defs_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
 
-def Laws.empty_in_is_false():
-  {==}
+def Laws.table_constraint_preserves_wf(tc, st, h):
+  match tc:
+    case Ddl.TcPrimaryKey{_}: h
+    case Ddl.TcUnique{_}: h
+    case Ddl.TcForeignKey{_, _, _, _, _}: h
+    case Ddl.TcCheck{expr}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(expr, st), "CHECK (", ")", Laws.expr_preserves_wf(expr, st, h))
+
+def Laws.table_constraints_preserves_wf(tcs, st, h):
+  match tcs:
+    case Nil{}: h
+    case Con{tc, rest}:
+      Laws.out_bind_preserves_wf(Ddl.compile_table_constraint(tc, st),
+        s => st1 => Compile.out_bind(Ddl.compile_table_constraints(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}),
+        Laws.table_constraint_preserves_wf(tc, st, h),
+        s => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_table_constraints(rest, st1),
+          tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
+          Laws.table_constraints_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
+
+def Laws.ddl_preserves_wf(d, st, h):
+  match d:
+    case Ddl.CreateTable{if_not_exists, name, cols, constraints, strict}:
+      Laws.out_bind_preserves_wf(Ddl.compile_col_defs(cols, st),
+        col_sql => st1 => Compile.out_bind(Ddl.compile_table_constraints(constraints, st1), tc_sql => st2 =>
+          Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2}),
+        Laws.col_defs_preserves_wf(cols, st, h),
+        col_sql => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_table_constraints(constraints, st1),
+          tc_sql => st2 => Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2},
+          Laws.table_constraints_preserves_wf(constraints, st1, h1), tc_sql => st2 => h2 => h2))
+    case Ddl.CreateIndex{unique, if_not_exists, name, table, cols, where_pred}:
+      Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" WHERE ", where_pred, st),
+        where_sql => st1 => Compile.Out{"CREATE " ++ Ddl.render_unique_kw(unique) ++ "INDEX " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " ON " ++ Compile.quote_ident(table) ++ " (" ++ Compile.join_idents(cols) ++ ")" ++ where_sql, st1},
+        Laws.maybe_expr_preserves_wf(" WHERE ", where_pred, st, h), where_sql => st1 => h1 => h1)
+    case Ddl.AlterAddColumn{table, col}:
+      Laws.out_bind_preserves_wf(Ddl.compile_col_def(col, st),
+        col_sql => st1 => Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1},
+        Laws.col_def_preserves_wf(col, st, h), col_sql => st1 => h1 => h1)
+    case Ddl.AlterRenameTable{_, _}: h
+    case Ddl.DropTable{_, _}: h
+    case Ddl.DropIndex{_, _}: h
+
+def Laws.migration_step_preserves_wf(s, st, h):
+  match s:
+    case Mig.MStepDdl{d}: Laws.ddl_preserves_wf(d, st, h)
+    case Mig.MStepQuery{q}: Laws.query_preserves_wf(q, st, h)
+
+def Laws.compile_steps_length(xs):
+  match xs:
+    case Nil{}: {==}
+    case Con{_, rest}:
+      Equal.cong(Nat, Nat, n => Succ{n},
+        List.length(&2, Ast.SqlStmt, Mig.compile_steps(rest)),
+        List.length(&2, Mig.MigrationStep, rest),
+        Laws.compile_steps_length(rest))

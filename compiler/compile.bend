@@ -78,6 +78,26 @@ def escape_lit_chars(s: String) -> String:
 def quote_lit(s: String) -> String:
   "'" ++ escape_lit_chars(s) ++ "'"
 
+def render_signed_nat(neg: Bool, mag: Nat) -> String:
+  match neg:
+    case False{}: Nat.show(mag)
+    case True{}:
+      match mag:
+        case 0n: "0"
+        case Succ{p}: "-" ++ Nat.show(Succ{p})
+
+def render_lit(lit: Ast.Lit) -> String:
+  match lit:
+    case Ast.LNull{}: "NULL"
+    case Ast.LText{v}: quote_lit(v)
+    case Ast.LNat{n}: Nat.show(n)
+    case Ast.LInt{neg, mag}: render_signed_nat(neg, mag)
+
+def render_lits(lits: List<&2, Ast.Lit>) -> List<&2, String>:
+  match lits:
+    case Nil{}: Nil{}
+    case Con{l, rest}: Con{render_lit(l), render_lits(rest)}
+
 def quote_idents(cols: List<&2, String>) -> List<&2, String>:
   match cols:
     case Nil{}: Nil{}
@@ -176,6 +196,12 @@ def compile_in_vals(neg: Bool, lhs_sql: String, vals: List<&2, Ast.Val>, st: St)
     case Con{v, rest}:
       out_wrap(compile_vals(Con{v, rest}, st), "(" ++ lhs_sql ++ render_in_op(neg), "))")
 
+def render_in_lits(neg: Bool, lhs_sql: String, lits: List<&2, Ast.Lit>) -> String:
+  match lits:
+    case Nil{}: render_in_empty(neg)
+    case Con{l, rest}:
+      "(" ++ lhs_sql ++ render_in_op(neg) ++ String.join(render_lits(Con{l, rest}), ", ") ++ "))"
+
 # Compile a scalar/aggregate Expr. Pure structural recursion on Expr.
 def compile_expr(e: Ast.Expr, st: St) -> Out:
   match e:
@@ -187,14 +213,25 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
       Out{quote_ident(table) ++ "." ++ quote_ident(col), st}
     case Ast.EExcluded{col}:
       Out{"excluded." ++ quote_ident(col), st}
+    case Ast.ELitNull{}:
+      Out{"NULL", st}
     case Ast.ELitText{value}:
       Out{quote_lit(value), st}
     case Ast.ELitNat{value}:
       Out{Nat.show(value), st}
+    case Ast.ELitInt{neg, mag}:
+      Out{render_signed_nat(neg, mag), st}
     case Ast.EBin{op, left, right}:
       out_bind(compile_expr(left, st), ls => st1 =>
         out_bind(compile_expr(right, st1), rs => st2 =>
           Out{"(" ++ ls ++ render_op(op) ++ rs ++ ")", st2}))
+    case Ast.ENot{inner}:
+      out_wrap(compile_expr(inner, st), "(NOT ", ")")
+    case Ast.EBetween{inner, low, high}:
+      out_bind(compile_expr(inner, st), se => st1 =>
+        out_bind(compile_expr(low, st1), slo => st2 =>
+          out_bind(compile_expr(high, st2), shi => st3 =>
+            Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3})))
     case Ast.EIsNull{inner}:
       out_wrap(compile_expr(inner, st), "(", " IS NULL)")
     case Ast.EIsNotNull{inner}:
@@ -205,6 +242,12 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
     case Ast.ENotIn{inner, vals}:
       out_bind(compile_expr(inner, st), lhs => st1 =>
         compile_in_vals(True{}, lhs, vals, st1))
+    case Ast.EInLit{inner, lits}:
+      out_bind(compile_expr(inner, st), lhs => st1 =>
+        Out{render_in_lits(False{}, lhs, lits), st1})
+    case Ast.ENotInLit{inner, lits}:
+      out_bind(compile_expr(inner, st), lhs => st1 =>
+        Out{render_in_lits(True{}, lhs, lits), st1})
     case Ast.ECoalesce{a, b}:
       out_bind(compile_expr(a, st), sa => st1 =>
         out_bind(compile_expr(b, st1), sb => st2 =>
@@ -227,6 +270,10 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
       out_wrap(compile_expr(inner, st), "COUNT(", ")")
     case Ast.ECountAll{}:
       Out{"COUNT(*)", st}
+    case Ast.ELength{inner}:
+      out_wrap(compile_expr(inner, st), "length(", ")")
+    case Ast.EJsonValid{inner}:
+      out_wrap(compile_expr(inner, st), "json_valid(", ")")
     case Ast.EJsonExtract{doc, path}:
       out_wrap(compile_expr(doc, st), "json_extract(", ", " ++ quote_lit(path) ++ ")")
 
@@ -359,6 +406,14 @@ def out_to_stmt(o: Out) -> Ast.SqlStmt:
   match o:
     case Out{sql, st}:
       Ast.SqlStmt{sql, st_params(st)}
+
+def stmt_sql(s: Ast.SqlStmt) -> String:
+  match s:
+    case Ast.SqlStmt{sql, _}: sql
+
+def stmt_params(s: Ast.SqlStmt) -> List<&2, Ast.Val>:
+  match s:
+    case Ast.SqlStmt{_, params}: params
 
 def compile(q: Ast.Query) -> Ast.SqlStmt:
   out_to_stmt(compile_query_st(q, st_init()))

@@ -2,6 +2,7 @@
   "inputs": [
     "compiler/",
     "orm.bend",
+    "ddl.bend",
     "schema.bend",
     "LAWS.bend",
     "PROOF.bend",
@@ -22,7 +23,7 @@
     },
     "compiler-formal-proofs": {
       "command": "bash compiler/enablement/verify.sh",
-      "expected": "All 27 formal laws in LAWS.bend / PROOF.bend pass with zero TODOs and zero foreign effects."
+      "expected": "All 40 formal laws in LAWS.bend / PROOF.bend pass with zero TODOs and zero foreign effects."
     }
   }
 }

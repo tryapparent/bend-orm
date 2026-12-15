@@ -1,7 +1,10 @@
 import Base
 import ./compiler/ast.bend as Ast
 import ./compiler/compile.bend as Compile
+import ./compiler/ddl.bend as Ddl
+import ./compiler/migrate.bend as Mig
 import ./orm.bend as Orm
+import ./ddl.bend as DdlApi
 
 # State invariant: the next 1-based SQLite parameter index (?1, ?2, ...)
 # is always 1 + length(accumulated_params).
@@ -169,4 +172,97 @@ law ident_doubles_quotes:
 law empty_in_is_false:
   {Compile.compile(Orm.with_where(Orm.select("users", ["id"]), Orm.in_texts(Orm.col("id"), Nil{})))
     == Ast.SqlStmt{"SELECT \"id\" FROM \"users\" WHERE (0 = 1)", Nil{}}
+    : Ast.SqlStmt}
+
+# DDL & Migration parameter-count conservation laws.
+law col_constraint_preserves_wf:
+  for +c: Ddl.ColConstraint
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_col_constraint(c, st)))
+
+law col_constraints_preserves_wf:
+  for +cs: List<&2, Ddl.ColConstraint>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_col_constraints(cs, st)))
+
+law col_def_preserves_wf:
+  for +cd: Ddl.ColDef
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_col_def(cd, st)))
+
+law col_defs_preserves_wf:
+  for +cds: List<&2, Ddl.ColDef>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_col_defs(cds, st)))
+
+law table_constraint_preserves_wf:
+  for +tc: Ddl.TableConstraint
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_table_constraint(tc, st)))
+
+law table_constraints_preserves_wf:
+  for +tcs: List<&2, Ddl.TableConstraint>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_table_constraints(tcs, st)))
+
+law ddl_preserves_wf:
+  for +d: Ddl.DdlStmt
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_ddl_st(d, st)))
+
+law migration_step_preserves_wf:
+  for +s: Mig.MigrationStep
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Mig.compile_step_st(s, st)))
+
+law compile_steps_length:
+  for +xs: List<&2, Mig.MigrationStep>
+  {List.length(&2, Ast.SqlStmt, Mig.compile_steps(xs)) == List.length(&2, Mig.MigrationStep, xs) : Nat}
+
+law create_table_strict_sql:
+  {Ddl.compile_ddl(DdlApi.create_table_strict_if_not_exists(
+    "jobs",
+    [
+      DdlApi.text_col("id", [DdlApi.primary_key(), DdlApi.not_null(), DdlApi.check(Orm.gt(Orm.length(Orm.col("id")), Orm.lit_nat(0n)))]),
+      DdlApi.text_col("status", [DdlApi.not_null(), DdlApi.default_text("queued"), DdlApi.check(DdlApi.in_lit_texts(Orm.col("status"), ["queued", "done"]))]),
+      DdlApi.text_col("meta", [DdlApi.check(Orm.json_valid(Orm.col("meta")))])
+    ],
+    Nil{}
+  ))
+    == Ast.SqlStmt{"CREATE TABLE IF NOT EXISTS \"jobs\" (\"id\" TEXT PRIMARY KEY NOT NULL CHECK ((length(\"id\") > 0)), \"status\" TEXT NOT NULL DEFAULT 'queued' CHECK ((\"status\" IN ('queued', 'done'))), \"meta\" TEXT CHECK (json_valid(\"meta\"))) STRICT", Nil{}}
+    : Ast.SqlStmt}
+
+law create_partial_index_sql:
+  {Ddl.compile_ddl(DdlApi.create_partial_index(
+    True{},
+    True{},
+    "idx_jobs_open",
+    "jobs",
+    ["id"],
+    Orm.is_null(Orm.col("finished_ms"))
+  ))
+    == Ast.SqlStmt{"CREATE UNIQUE INDEX IF NOT EXISTS \"idx_jobs_open\" ON \"jobs\" (\"id\") WHERE (\"finished_ms\" IS NULL)", Nil{}}
+    : Ast.SqlStmt}
+
+law migration_filename_format:
+  {Mig.filename(Mig.migration("0001", "init", Nil{})) == "0001_init.sql" : String}
+
+law nullif_and_upsert_sql:
+  {Compile.compile(Orm.on_conflict_do_update(
+    Orm.insert("t", [
+      Orm.field_text("k", "k1"),
+      Orm.field("v", Orm.nullif(Orm.param_text(""), Orm.lit_text("")))
+    ]),
+    ["k"],
+    [Orm.set_excluded("v")]
+  ))
+    == Ast.SqlStmt{"INSERT INTO \"t\" (\"k\", \"v\") VALUES (?1, NULLIF(?2, '')) ON CONFLICT(\"k\") DO UPDATE SET \"v\" = excluded.\"v\"", [Ast.VText{"k1"}, Ast.VText{""}]}
     : Ast.SqlStmt}

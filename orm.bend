@@ -5,20 +5,12 @@ import ./compiler/compile.bend as Compile
 # Values
 # ------
 
-def null() -> Ast.Val:
-  Ast.VNull{}
-
-def text(value: String) -> Ast.Val:
-  Ast.VText{value}
-
-def nat(value: Nat) -> Ast.Val:
-  Ast.VNat{value}
-
-def u32(value: U32) -> Ast.Val:
-  Ast.VU32{value}
-
-def bool(value: Bool) -> Ast.Val:
-  Ast.VBool{value}
+def null() -> Ast.Val: Ast.VNull{}
+def text(value: String) -> Ast.Val: Ast.VText{value}
+def nat(value: Nat) -> Ast.Val: Ast.VNat{value}
+def int(neg: Bool, mag: Nat) -> Ast.Val: Ast.VInt{neg, mag}
+def u32(value: U32) -> Ast.Val: Ast.VU32{value}
+def bool(value: Bool) -> Ast.Val: Ast.VBool{value}
 
 def maybe_text(m: Maybe<&2, String>) -> Ast.Val:
   match m:
@@ -43,104 +35,49 @@ def maybe_bool(m: Maybe<&2, Bool>) -> Ast.Val:
 # Expressions
 # -----------
 
-def param(v: Ast.Val) -> Ast.Expr:
-  Ast.EParam{v}
+def param(v: Ast.Val) -> Ast.Expr: Ast.EParam{v}
+def param_null() -> Ast.Expr: Ast.EParam{Ast.VNull{}}
+def param_text(v: String) -> Ast.Expr: Ast.EParam{Ast.VText{v}}
+def param_nat(v: Nat) -> Ast.Expr: Ast.EParam{Ast.VNat{v}}
+def param_int(neg: Bool, mag: Nat) -> Ast.Expr: Ast.EParam{Ast.VInt{neg, mag}}
+def param_u32(v: U32) -> Ast.Expr: Ast.EParam{Ast.VU32{v}}
+def param_bool(v: Bool) -> Ast.Expr: Ast.EParam{Ast.VBool{v}}
+def param_maybe_text(m: Maybe<&2, String>) -> Ast.Expr: Ast.EParam{maybe_text(m)}
+def param_maybe_nat(m: Maybe<&2, Nat>) -> Ast.Expr: Ast.EParam{maybe_nat(m)}
+def param_maybe_u32(m: Maybe<&2, U32>) -> Ast.Expr: Ast.EParam{maybe_u32(m)}
+def param_maybe_bool(m: Maybe<&2, Bool>) -> Ast.Expr: Ast.EParam{maybe_bool(m)}
 
-def param_null() -> Ast.Expr:
-  Ast.EParam{Ast.VNull{}}
+def col(name: String) -> Ast.Expr: Ast.ECol{name}
+def qual(table: String, column: String) -> Ast.Expr: Ast.EQual{table, column}
+def excluded(column: String) -> Ast.Expr: Ast.EExcluded{column}
+def lit_null() -> Ast.Expr: Ast.ELitNull{}
+def lit_text(value: String) -> Ast.Expr: Ast.ELitText{value}
+def lit_nat(value: Nat) -> Ast.Expr: Ast.ELitNat{value}
+def lit_int(neg: Bool, mag: Nat) -> Ast.Expr: Ast.ELitInt{neg, mag}
 
-def param_text(v: String) -> Ast.Expr:
-  Ast.EParam{Ast.VText{v}}
-
-def param_nat(v: Nat) -> Ast.Expr:
-  Ast.EParam{Ast.VNat{v}}
-
-def param_u32(v: U32) -> Ast.Expr:
-  Ast.EParam{Ast.VU32{v}}
-
-def param_bool(v: Bool) -> Ast.Expr:
-  Ast.EParam{Ast.VBool{v}}
-
-def param_maybe_text(m: Maybe<&2, String>) -> Ast.Expr:
-  Ast.EParam{maybe_text(m)}
-
-def param_maybe_nat(m: Maybe<&2, Nat>) -> Ast.Expr:
-  Ast.EParam{maybe_nat(m)}
-
-def param_maybe_u32(m: Maybe<&2, U32>) -> Ast.Expr:
-  Ast.EParam{maybe_u32(m)}
-
-def col(name: String) -> Ast.Expr:
-  Ast.ECol{name}
-
-def qual(table: String, column: String) -> Ast.Expr:
-  Ast.EQual{table, column}
-
-def excluded(column: String) -> Ast.Expr:
-  Ast.EExcluded{column}
-
-def lit_text(value: String) -> Ast.Expr:
-  Ast.ELitText{value}
-
-def lit_nat(value: Nat) -> Ast.Expr:
-  Ast.ELitNat{value}
-
-def eq(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpEq{}, a, b}
-
-def ne(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpNe{}, a, b}
-
-def lt(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpLt{}, a, b}
-
-def le(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpLe{}, a, b}
-
-def gt(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpGt{}, a, b}
-
-def ge(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpGe{}, a, b}
-
-def and_e(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpAnd{}, a, b}
-
-def or_e(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpOr{}, a, b}
-
-def add(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpAdd{}, a, b}
-
-def sub(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EBin{Ast.OpSub{}, a, b}
-
-def is_null(e: Ast.Expr) -> Ast.Expr:
-  Ast.EIsNull{e}
-
-def is_not_null(e: Ast.Expr) -> Ast.Expr:
-  Ast.EIsNotNull{e}
-
-def coalesce(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.ECoalesce{a, b}
-
-def nullif(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.ENullIf{a, b}
-
-def max2(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EMax{a, b}
-
-def min2(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr:
-  Ast.EMin{a, b}
-
-def sum(e: Ast.Expr) -> Ast.Expr:
-  Ast.ESum{e}
-
-def count(e: Ast.Expr) -> Ast.Expr:
-  Ast.ECount{e}
-
-def count_all() -> Ast.Expr:
-  Ast.ECountAll{}
+def eq(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpEq{}, a, b}
+def ne(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpNe{}, a, b}
+def lt(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpLt{}, a, b}
+def le(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpLe{}, a, b}
+def gt(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpGt{}, a, b}
+def ge(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpGe{}, a, b}
+def and_e(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpAnd{}, a, b}
+def or_e(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpOr{}, a, b}
+def add(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpAdd{}, a, b}
+def sub(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpSub{}, a, b}
+def not_e(e: Ast.Expr) -> Ast.Expr: Ast.ENot{e}
+def between(e: Ast.Expr, lo: Ast.Expr, hi: Ast.Expr) -> Ast.Expr: Ast.EBetween{e, lo, hi}
+def is_null(e: Ast.Expr) -> Ast.Expr: Ast.EIsNull{e}
+def is_not_null(e: Ast.Expr) -> Ast.Expr: Ast.EIsNotNull{e}
+def coalesce(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.ECoalesce{a, b}
+def nullif(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.ENullIf{a, b}
+def max2(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EMax{a, b}
+def min2(a: Ast.Expr, b: Ast.Expr) -> Ast.Expr: Ast.EMin{a, b}
+def sum(e: Ast.Expr) -> Ast.Expr: Ast.ESum{e}
+def count(e: Ast.Expr) -> Ast.Expr: Ast.ECount{e}
+def count_all() -> Ast.Expr: Ast.ECountAll{}
+def length(e: Ast.Expr) -> Ast.Expr: Ast.ELength{e}
+def json_valid(e: Ast.Expr) -> Ast.Expr: Ast.EJsonValid{e}
 
 def texts_to_vals(xs: List<&2, String>) -> List<&2, Ast.Val>:
   match xs:
@@ -266,50 +203,30 @@ def asc_all(cols: List<&2, String>) -> List<&2, Ast.OrderBy>:
 # Fields & assignments
 # --------------------
 
-def field(column: String, expr: Ast.Expr) -> Ast.Field:
-  Ast.Field{column, expr}
+def field(column: String, expr: Ast.Expr) -> Ast.Field: Ast.Field{column, expr}
+def field_text(column: String, value: String) -> Ast.Field: Ast.Field{column, param_text(value)}
+def field_nat(column: String, value: Nat) -> Ast.Field: Ast.Field{column, param_nat(value)}
+def field_int(column: String, neg: Bool, mag: Nat) -> Ast.Field: Ast.Field{column, param_int(neg, mag)}
+def field_u32(column: String, value: U32) -> Ast.Field: Ast.Field{column, param_u32(value)}
+def field_bool(column: String, value: Bool) -> Ast.Field: Ast.Field{column, param_bool(value)}
+def field_maybe_text(column: String, value: Maybe<&2, String>) -> Ast.Field: Ast.Field{column, param_maybe_text(value)}
+def field_maybe_nat(column: String, value: Maybe<&2, Nat>) -> Ast.Field: Ast.Field{column, param_maybe_nat(value)}
+def field_maybe_u32(column: String, value: Maybe<&2, U32>) -> Ast.Field: Ast.Field{column, param_maybe_u32(value)}
+def field_maybe_bool(column: String, value: Maybe<&2, Bool>) -> Ast.Field: Ast.Field{column, param_maybe_bool(value)}
+def field_lit_text(column: String, value: String) -> Ast.Field: Ast.Field{column, lit_text(value)}
+def field_lit_nat(column: String, value: Nat) -> Ast.Field: Ast.Field{column, lit_nat(value)}
 
-def field_text(column: String, value: String) -> Ast.Field:
-  Ast.Field{column, param_text(value)}
-
-def field_nat(column: String, value: Nat) -> Ast.Field:
-  Ast.Field{column, param_nat(value)}
-
-def field_u32(column: String, value: U32) -> Ast.Field:
-  Ast.Field{column, param_u32(value)}
-
-def field_bool(column: String, value: Bool) -> Ast.Field:
-  Ast.Field{column, param_bool(value)}
-
-def field_maybe_text(column: String, value: Maybe<&2, String>) -> Ast.Field:
-  Ast.Field{column, param_maybe_text(value)}
-
-def field_maybe_nat(column: String, value: Maybe<&2, Nat>) -> Ast.Field:
-  Ast.Field{column, param_maybe_nat(value)}
-
-def field_maybe_u32(column: String, value: Maybe<&2, U32>) -> Ast.Field:
-  Ast.Field{column, param_maybe_u32(value)}
-
-def field_lit_text(column: String, value: String) -> Ast.Field:
-  Ast.Field{column, lit_text(value)}
-
-def field_lit_nat(column: String, value: Nat) -> Ast.Field:
-  Ast.Field{column, lit_nat(value)}
-
-def set(column: String, expr: Ast.Expr) -> Ast.Assign:
-  Ast.Assign{column, expr}
-
-def set_text(column: String, value: String) -> Ast.Assign:
-  Ast.Assign{column, param_text(value)}
-
-def set_nat(column: String, value: Nat) -> Ast.Assign:
-  Ast.Assign{column, param_nat(value)}
-
-def set_u32(column: String, value: U32) -> Ast.Assign:
-  Ast.Assign{column, param_u32(value)}
-
-def set_bool(column: String, value: Bool) -> Ast.Assign:
-  Ast.Assign{column, param_bool(value)}
+def set(column: String, expr: Ast.Expr) -> Ast.Assign: Ast.Assign{column, expr}
+def set_null(column: String) -> Ast.Assign: Ast.Assign{column, param_null()}
+def set_text(column: String, value: String) -> Ast.Assign: Ast.Assign{column, param_text(value)}
+def set_nat(column: String, value: Nat) -> Ast.Assign: Ast.Assign{column, param_nat(value)}
+def set_int(column: String, neg: Bool, mag: Nat) -> Ast.Assign: Ast.Assign{column, param_int(neg, mag)}
+def set_u32(column: String, value: U32) -> Ast.Assign: Ast.Assign{column, param_u32(value)}
+def set_bool(column: String, value: Bool) -> Ast.Assign: Ast.Assign{column, param_bool(value)}
+def set_maybe_text(column: String, value: Maybe<&2, String>) -> Ast.Assign: Ast.Assign{column, param_maybe_text(value)}
+def set_maybe_nat(column: String, value: Maybe<&2, Nat>) -> Ast.Assign: Ast.Assign{column, param_maybe_nat(value)}
+def set_maybe_u32(column: String, value: Maybe<&2, U32>) -> Ast.Assign: Ast.Assign{column, param_maybe_u32(value)}
+def set_maybe_bool(column: String, value: Maybe<&2, Bool>) -> Ast.Assign: Ast.Assign{column, param_maybe_bool(value)}
 
 def set_excluded(+column: String) -> Ast.Assign:
   Ast.Assign{column, Ast.EExcluded{column}}
@@ -569,3 +486,9 @@ def quote_ident(name: String) -> String:
 
 def quote_lit(value: String) -> String:
   Compile.quote_lit(value)
+
+def stmt_sql(s: Ast.SqlStmt) -> String:
+  Compile.stmt_sql(s)
+
+def stmt_params(s: Ast.SqlStmt) -> List<&2, Ast.Val>:
+  Compile.stmt_params(s)

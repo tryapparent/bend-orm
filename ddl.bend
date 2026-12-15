@@ -1,0 +1,166 @@
+import Base
+import ./compiler/ast.bend as Ast
+import ./compiler/compile.bend as Compile
+import ./compiler/ddl.bend as Ddl
+import ./compiler/migrate.bend as Mig
+
+# Public declarative SQLite / D1 DDL & ordered Migration facade.
+
+# Column types
+def text_type() -> Ddl.ColType: Ddl.TText{}
+def int_type() -> Ddl.ColType: Ddl.TInteger{}
+def real_type() -> Ddl.ColType: Ddl.TReal{}
+def blob_type() -> Ddl.ColType: Ddl.TBlob{}
+
+# Foreign-key referential actions
+def fk_no_action() -> Ddl.FkAction: Ddl.FkNoAction{}
+def fk_restrict() -> Ddl.FkAction: Ddl.FkRestrict{}
+def fk_cascade() -> Ddl.FkAction: Ddl.FkCascade{}
+def fk_set_null() -> Ddl.FkAction: Ddl.FkSetNull{}
+def fk_set_default() -> Ddl.FkAction: Ddl.FkSetDefault{}
+
+# Static SQL literals (for DEFAULT and CHECK / partial-index IN lists)
+def lit_null() -> Ast.Lit: Ast.LNull{}
+def lit_text(v: String) -> Ast.Lit: Ast.LText{v}
+def lit_nat(v: Nat) -> Ast.Lit: Ast.LNat{v}
+def lit_int(neg: Bool, mag: Nat) -> Ast.Lit: Ast.LInt{neg, mag}
+def lit_neg(mag: Nat) -> Ast.Lit: Ast.LInt{True{}, mag}
+
+def texts_to_lits(xs: List<&2, String>) -> List<&2, Ast.Lit>:
+  match xs:
+    case Nil{}: Nil{}
+    case Con{s, rest}: Con{Ast.LText{s}, texts_to_lits(rest)}
+
+def nats_to_lits(xs: List<&2, Nat>) -> List<&2, Ast.Lit>:
+  match xs:
+    case Nil{}: Nil{}
+    case Con{n, rest}: Con{Ast.LNat{n}, nats_to_lits(rest)}
+
+# CHECK / partial-index expression helpers (parameter-free)
+def expr_lit_null() -> Ast.Expr: Ast.ELitNull{}
+def expr_lit_int(neg: Bool, mag: Nat) -> Ast.Expr: Ast.ELitInt{neg, mag}
+def expr_lit_neg(mag: Nat) -> Ast.Expr: Ast.ELitInt{True{}, mag}
+def not_e(e: Ast.Expr) -> Ast.Expr: Ast.ENot{e}
+def between(e: Ast.Expr, low: Ast.Expr, high: Ast.Expr) -> Ast.Expr: Ast.EBetween{e, low, high}
+def length(e: Ast.Expr) -> Ast.Expr: Ast.ELength{e}
+def json_valid(e: Ast.Expr) -> Ast.Expr: Ast.EJsonValid{e}
+def in_lits(e: Ast.Expr, lits: List<&2, Ast.Lit>) -> Ast.Expr: Ast.EInLit{e, lits}
+def not_in_lits(e: Ast.Expr, lits: List<&2, Ast.Lit>) -> Ast.Expr: Ast.ENotInLit{e, lits}
+def in_lit_texts(e: Ast.Expr, xs: List<&2, String>) -> Ast.Expr: Ast.EInLit{e, texts_to_lits(xs)}
+def not_in_lit_texts(e: Ast.Expr, xs: List<&2, String>) -> Ast.Expr: Ast.ENotInLit{e, texts_to_lits(xs)}
+def in_lit_nats(e: Ast.Expr, xs: List<&2, Nat>) -> Ast.Expr: Ast.EInLit{e, nats_to_lits(xs)}
+def not_in_lit_nats(e: Ast.Expr, xs: List<&2, Nat>) -> Ast.Expr: Ast.ENotInLit{e, nats_to_lits(xs)}
+
+# Column constraints
+def not_null() -> Ddl.ColConstraint: Ddl.CNotNull{}
+def primary_key() -> Ddl.ColConstraint: Ddl.CPrimaryKey{}
+def unique() -> Ddl.ColConstraint: Ddl.CUnique{}
+def default_lit(lit: Ast.Lit) -> Ddl.ColConstraint: Ddl.CDefault{lit}
+def default_null() -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNull{}}
+def default_text(v: String) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LText{v}}
+def default_nat(v: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNat{v}}
+def default_int(neg: Bool, mag: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LInt{neg, mag}}
+def default_neg(mag: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LInt{True{}, mag}}
+def references(table: String, col: String) -> Ddl.ColConstraint: Ddl.CReferences{table, col, None{}, None{}}
+def references_on_delete(table: String, col: String, act: Ddl.FkAction) -> Ddl.ColConstraint: Ddl.CReferences{table, col, Some{act}, None{}}
+def references_full(table: String, col: String, on_del: Maybe<&2, Ddl.FkAction>, on_upd: Maybe<&2, Ddl.FkAction>) -> Ddl.ColConstraint: Ddl.CReferences{table, col, on_del, on_upd}
+def check(expr: Ast.Expr) -> Ddl.ColConstraint: Ddl.CCheck{expr}
+
+# Column definitions
+def col_def(name: String, col_type: Ddl.ColType, constraints: List<&2, Ddl.ColConstraint>) -> Ddl.ColDef: Ddl.ColDef{name, col_type, constraints}
+def text_col(name: String, constraints: List<&2, Ddl.ColConstraint>) -> Ddl.ColDef: Ddl.ColDef{name, Ddl.TText{}, constraints}
+def int_col(name: String, constraints: List<&2, Ddl.ColConstraint>) -> Ddl.ColDef: Ddl.ColDef{name, Ddl.TInteger{}, constraints}
+def real_col(name: String, constraints: List<&2, Ddl.ColConstraint>) -> Ddl.ColDef: Ddl.ColDef{name, Ddl.TReal{}, constraints}
+def blob_col(name: String, constraints: List<&2, Ddl.ColConstraint>) -> Ddl.ColDef: Ddl.ColDef{name, Ddl.TBlob{}, constraints}
+
+# Table constraints
+def pk(cols: List<&2, String>) -> Ddl.TableConstraint: Ddl.TcPrimaryKey{cols}
+def unique_cols(cols: List<&2, String>) -> Ddl.TableConstraint: Ddl.TcUnique{cols}
+def foreign_key(cols: List<&2, String>, ref_table: String, ref_cols: List<&2, String>) -> Ddl.TableConstraint: Ddl.TcForeignKey{cols, ref_table, ref_cols, None{}, None{}}
+def foreign_key_on_delete(cols: List<&2, String>, ref_table: String, ref_cols: List<&2, String>, act: Ddl.FkAction) -> Ddl.TableConstraint: Ddl.TcForeignKey{cols, ref_table, ref_cols, Some{act}, None{}}
+def foreign_key_full(cols: List<&2, String>, ref_table: String, ref_cols: List<&2, String>, on_del: Maybe<&2, Ddl.FkAction>, on_upd: Maybe<&2, Ddl.FkAction>) -> Ddl.TableConstraint: Ddl.TcForeignKey{cols, ref_table, ref_cols, on_del, on_upd}
+def table_check(expr: Ast.Expr) -> Ddl.TableConstraint: Ddl.TcCheck{expr}
+
+# DDL statements
+def create_table(name: String, cols: List<&2, Ddl.ColDef>, constraints: List<&2, Ddl.TableConstraint>) -> Ddl.DdlStmt:
+  Ddl.CreateTable{False{}, name, cols, constraints, False{}}
+
+def create_table_strict(name: String, cols: List<&2, Ddl.ColDef>, constraints: List<&2, Ddl.TableConstraint>) -> Ddl.DdlStmt:
+  Ddl.CreateTable{False{}, name, cols, constraints, True{}}
+
+def create_table_if_not_exists(name: String, cols: List<&2, Ddl.ColDef>, constraints: List<&2, Ddl.TableConstraint>) -> Ddl.DdlStmt:
+  Ddl.CreateTable{True{}, name, cols, constraints, False{}}
+
+def create_table_strict_if_not_exists(name: String, cols: List<&2, Ddl.ColDef>, constraints: List<&2, Ddl.TableConstraint>) -> Ddl.DdlStmt:
+  Ddl.CreateTable{True{}, name, cols, constraints, True{}}
+
+def create_index(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{False{}, False{}, name, table, cols, None{}}
+
+def create_index_if_not_exists(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{False{}, True{}, name, table, cols, None{}}
+
+def create_unique_index(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{True{}, False{}, name, table, cols, None{}}
+
+def create_unique_index_if_not_exists(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{True{}, True{}, name, table, cols, None{}}
+
+def create_partial_index(unique_flag: Bool, if_not_exists: Bool, name: String, table: String, cols: List<&2, String>, where_pred: Ast.Expr) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{unique_flag, if_not_exists, name, table, cols, Some{where_pred}}
+
+def alter_add_column(table: String, col: Ddl.ColDef) -> Ddl.DdlStmt:
+  Ddl.AlterAddColumn{table, col}
+
+def alter_rename_table(table: String, new_name: String) -> Ddl.DdlStmt:
+  Ddl.AlterRenameTable{table, new_name}
+
+def drop_table(name: String) -> Ddl.DdlStmt:
+  Ddl.DropTable{False{}, name}
+
+def drop_table_if_exists(name: String) -> Ddl.DdlStmt:
+  Ddl.DropTable{True{}, name}
+
+def drop_index(name: String) -> Ddl.DdlStmt:
+  Ddl.DropIndex{False{}, name}
+
+def drop_index_if_exists(name: String) -> Ddl.DdlStmt:
+  Ddl.DropIndex{True{}, name}
+
+# Compilation
+def compile(d: Ddl.DdlStmt) -> Ast.SqlStmt: Ddl.compile_ddl(d)
+def render(d: Ddl.DdlStmt) -> String: Ddl.render_ddl(d)
+def compile_all(ds: List<&2, Ddl.DdlStmt>) -> List<&2, Ast.SqlStmt>: Ddl.compile_ddl_all(ds)
+def par_compile_all(ds: List<&2, Ddl.DdlStmt>) -> List<&2, Ast.SqlStmt>: Ddl.par_compile_ddl_all(ds)
+
+# Ordered Migrations & Schema Evolution
+def step_ddl(d: Ddl.DdlStmt) -> Mig.MigrationStep: Mig.step_ddl(d)
+def step_query(q: Ast.Query) -> Mig.MigrationStep: Mig.step_query(q)
+def migration(version: String, name: String, steps: List<&2, Mig.MigrationStep>) -> Mig.Migration: Mig.migration(version, name, steps)
+def migration_version(m: Mig.Migration) -> String: Mig.migration_version(m)
+def migration_name(m: Mig.Migration) -> String: Mig.migration_name(m)
+def migration_steps(m: Mig.Migration) -> List<&2, Mig.MigrationStep>: Mig.migration_steps(m)
+def migration_filename(m: Mig.Migration) -> String: Mig.filename(m)
+
+def compile_step(s: Mig.MigrationStep) -> Ast.SqlStmt: Mig.compile_step(s)
+def compile_steps(xs: List<&2, Mig.MigrationStep>) -> List<&2, Ast.SqlStmt>: Mig.compile_steps(xs)
+def par_compile_steps(xs: List<&2, Mig.MigrationStep>) -> List<&2, Ast.SqlStmt>: Mig.par_compile_steps(xs)
+def compile_migration(m: Mig.Migration) -> List<&2, Ast.SqlStmt>: Mig.compile_migration(m)
+def par_compile_migration(m: Mig.Migration) -> List<&2, Ast.SqlStmt>: Mig.par_compile_migration(m)
+def compile_migrations(ms: List<&2, Mig.Migration>) -> List<&2, Ast.SqlStmt>: Mig.compile_migrations(ms)
+
+def render_migration_sql(m: Mig.Migration) -> String: Mig.render_migration_sql(m)
+def render_migrations_sql(ms: List<&2, Mig.Migration>) -> String: Mig.render_migrations_sql(ms)
+
+def rebuild_table_steps(
+  +table_name: String,
+  +temp_name: String,
+  new_table_ddl: Ddl.DdlStmt,
+  +copy_cols: List<&2, String>,
+  post_indexes: List<&2, Ddl.DdlStmt>
+) -> List<&2, Mig.MigrationStep>:
+  Mig.rebuild_table_steps(table_name, temp_name, new_table_ddl, copy_cols, post_indexes)
+
+def d1_migrations_table() -> Ddl.DdlStmt: Mig.d1_migrations_table()
+def record_migration(m: Mig.Migration, applied_at: String) -> Ast.Query: Mig.record_migration_query(m, applied_at)
+def list_applied_migrations() -> Ast.Query: Mig.list_applied_migrations_query()

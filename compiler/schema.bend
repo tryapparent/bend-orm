@@ -206,11 +206,21 @@ def u_field_maybe(c: U32Col, m: Maybe<&2, U32>) -> Ast.Field:
 def b_field(c: BoolCol, v: Bool) -> Ast.Field:
   Ast.Field{bool_col_name(c), Ast.EParam{Ast.VBool{v}}}
 
+def b_field_maybe(c: BoolCol, m: Maybe<&2, Bool>) -> Ast.Field:
+  match m:
+    case None{}: Ast.Field{bool_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Field{bool_col_name(c), Ast.EParam{Ast.VBool{v}}}
+
 # Typed UPDATE / ON CONFLICT SET assignments
 # ------------------------------------------
 
 def t_set(c: TextCol, v: String) -> Ast.Assign:
   Ast.Assign{text_col_name(c), Ast.EParam{Ast.VText{v}}}
+
+def t_set_maybe(c: TextCol, m: Maybe<&2, String>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{text_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{text_col_name(c), Ast.EParam{Ast.VText{v}}}
 
 def t_set_expr(c: TextCol, e: Ast.Expr) -> Ast.Assign:
   Ast.Assign{text_col_name(c), e}
@@ -222,6 +232,11 @@ def t_set_excluded(c: TextCol) -> Ast.Assign:
 def n_set(c: NatCol, v: Nat) -> Ast.Assign:
   Ast.Assign{nat_col_name(c), Ast.EParam{Ast.VNat{v}}}
 
+def n_set_maybe(c: NatCol, m: Maybe<&2, Nat>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{nat_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{nat_col_name(c), Ast.EParam{Ast.VNat{v}}}
+
 def n_set_expr(c: NatCol, e: Ast.Expr) -> Ast.Assign:
   Ast.Assign{nat_col_name(c), e}
 
@@ -232,12 +247,22 @@ def n_set_excluded(c: NatCol) -> Ast.Assign:
 def u_set(c: U32Col, v: U32) -> Ast.Assign:
   Ast.Assign{u32_col_name(c), Ast.EParam{Ast.VU32{v}}}
 
+def u_set_maybe(c: U32Col, m: Maybe<&2, U32>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{u32_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{u32_col_name(c), Ast.EParam{Ast.VU32{v}}}
+
 def u_set_excluded(c: U32Col) -> Ast.Assign:
   +n : String = u32_col_name(c)
   Ast.Assign{n, Ast.EExcluded{n}}
 
 def b_set(c: BoolCol, v: Bool) -> Ast.Assign:
   Ast.Assign{bool_col_name(c), Ast.EParam{Ast.VBool{v}}}
+
+def b_set_maybe(c: BoolCol, m: Maybe<&2, Bool>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{bool_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{bool_col_name(c), Ast.EParam{Ast.VBool{v}}}
 
 # Typed SELECT items & ORDER BY
 # -----------------------------
