@@ -5,7 +5,7 @@
       "id": "d1-batch-encode",
       "name": "Parallel Cloudflare D1 batch JSON encoder",
       "entryPoint": "Encode single queries or multi-statement batches via batch.bend / d1/batch.bend.",
-      "expectedResult": "Batches compile in parallel via fork-join trees and serialize to RFC 8259 { statements: [{ sql, params }] } payloads.",
+      "expectedResult": "Batches and migrations compile in parallel via fork-join trees and serialize to RFC 8259 { statements: [{ sql, params }] } envelopes, single { sql, params } prepared statements, and Wrangler migration manifests.",
       "verification": "d1/enablement/verification.json#d1-batch-encode"
     },
     {

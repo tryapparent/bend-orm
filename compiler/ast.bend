@@ -7,8 +7,17 @@ type Val is Data:
   VNull{}
   VText{value: String}
   VNat{value: Nat}
+  VInt{neg: Bool, mag: Nat}
   VU32{value: U32}
   VBool{value: Bool}
+
+# Static SQL literals used in DDL DEFAULT clauses, CHECK constraints, and
+# partial index WHERE predicates (where SQLite forbids bind parameters).
+type Lit is Data:
+  LNull{}
+  LText{value: String}
+  LNat{value: Nat}
+  LInt{neg: Bool, mag: Nat}
 
 type BinOp is Data:
   OpEq{}
@@ -40,13 +49,19 @@ type Expr is Data:
   ECol{name: String}
   EQual{table: String, col: String}
   EExcluded{col: String}
+  ELitNull{}
   ELitText{value: String}
   ELitNat{value: Nat}
+  ELitInt{neg: Bool, mag: Nat}
   EBin{op: BinOp, left: Expr, right: Expr}
+  ENot{expr: Expr}
+  EBetween{expr: Expr, low: Expr, high: Expr}
   EIsNull{expr: Expr}
   EIsNotNull{expr: Expr}
   EIn{expr: Expr, vals: List<&2, Val>}
   ENotIn{expr: Expr, vals: List<&2, Val>}
+  EInLit{expr: Expr, lits: List<&2, Lit>}
+  ENotInLit{expr: Expr, lits: List<&2, Lit>}
   ECoalesce{a: Expr, b: Expr}
   ENullIf{a: Expr, b: Expr}
   EMax{a: Expr, b: Expr}
@@ -54,6 +69,8 @@ type Expr is Data:
   ESum{expr: Expr}
   ECount{expr: Expr}
   ECountAll{}
+  ELength{expr: Expr}
+  EJsonValid{expr: Expr}
   EJsonExtract{doc: Expr, path: String}
 
 type Join is Data:

@@ -77,19 +77,24 @@ def u_field(c: S.U32Col, v: U32) -> Ast.Field: S.u_field(c, v)
 def u_field_maybe(c: S.U32Col, m: Maybe<&2, U32>) -> Ast.Field: S.u_field_maybe(c, m)
 
 def b_field(c: S.BoolCol, v: Bool) -> Ast.Field: S.b_field(c, v)
+def b_field_maybe(c: S.BoolCol, m: Maybe<&2, Bool>) -> Ast.Field: S.b_field_maybe(c, m)
 
 def t_set(c: S.TextCol, v: String) -> Ast.Assign: S.t_set(c, v)
+def t_set_maybe(c: S.TextCol, m: Maybe<&2, String>) -> Ast.Assign: S.t_set_maybe(c, m)
 def t_set_expr(c: S.TextCol, e: Ast.Expr) -> Ast.Assign: S.t_set_expr(c, e)
 def t_set_excluded(c: S.TextCol) -> Ast.Assign: S.t_set_excluded(c)
 
 def n_set(c: S.NatCol, v: Nat) -> Ast.Assign: S.n_set(c, v)
+def n_set_maybe(c: S.NatCol, m: Maybe<&2, Nat>) -> Ast.Assign: S.n_set_maybe(c, m)
 def n_set_expr(c: S.NatCol, e: Ast.Expr) -> Ast.Assign: S.n_set_expr(c, e)
 def n_set_excluded(c: S.NatCol) -> Ast.Assign: S.n_set_excluded(c)
 
 def u_set(c: S.U32Col, v: U32) -> Ast.Assign: S.u_set(c, v)
+def u_set_maybe(c: S.U32Col, m: Maybe<&2, U32>) -> Ast.Assign: S.u_set_maybe(c, m)
 def u_set_excluded(c: S.U32Col) -> Ast.Assign: S.u_set_excluded(c)
 
 def b_set(c: S.BoolCol, v: Bool) -> Ast.Assign: S.b_set(c, v)
+def b_set_maybe(c: S.BoolCol, m: Maybe<&2, Bool>) -> Ast.Assign: S.b_set_maybe(c, m)
 
 def t_sel(c: S.TextCol) -> Ast.SelectItem: S.t_sel(c)
 def t_sel_as(c: S.TextCol, alias: String) -> Ast.SelectItem: S.t_sel_as(c, alias)
