@@ -1,8 +1,10 @@
 import Base
 import ./compiler/ast.bend as Ast
+import ./compiler/diff.bend as Diff
 import ./compiler/migrate.bend as Mig
 import ./d1/decode.bend as Decode
 import ./d1/client.bend as Client
+import ./d1/cli.bend as Cli
 
 def exec_batch_at(url: String, qs: List<&2, Ast.Query>) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
   Client.exec_batch_at(url, qs)
@@ -36,3 +38,5 @@ def exec_batch_chunked(+cfg: Client.D1Config, +max_stmts: Nat, qs: List<&2, Ast.
 def classify_sql_error(+msg: String) -> Client.SqlErrKind: Client.classify_sql_error(msg)
 def apply_pending_migrations_cfg(+cfg: Client.D1Config, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, Client.MigrateReport>): Client.apply_pending_migrations_cfg(cfg, ms, applied_at)
 def apply_pending_migrations_at(url: String, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, Client.MigrateReport>): Client.apply_pending_migrations_at(url, ms, applied_at)
+def run_migration_cli(+cmd: String, +cfg: Client.D1Config, +ms: List<&2, Mig.Migration>, +plan: Maybe<&2, Diff.DiffPlan>, +applied_at: String) -> IO(U32): Cli.run_migration_cli(cmd, cfg, ms, plan, applied_at)
+def run_migration_cli_env(+ms: List<&2, Mig.Migration>, +plan: Maybe<&2, Diff.DiffPlan>) -> IO(U32): Cli.run_migration_cli_env(ms, plan)

@@ -1,0 +1,152 @@
+import Base
+import ../compiler/diff.bend as Diff
+import ../compiler/emit.bend as Emit
+import ../compiler/migrate.bend as Mig
+import ./batch.bend as Batch
+import ./client.bend as Client
+import ./decode.bend as Decode
+
+# Pure Bend2 native CLI runner for SQLite / Cloudflare D1 migrations.
+# Lets any native Bend2 application expose `diff`, `sql`, `bend`, `json`,
+# `status`, and `apply` subcommands in 1 line via `D1.run_migration_cli_env`.
+
+def bool_exit(bad: Bool) -> U32:
+  match bad:
+    case True{}: (2 : U32)
+    case False{}: (0 : U32)
+
+def pick_str(cond: Bool, a: String, b: String) -> String:
+  match cond:
+    case True{}: a
+    case False{}: b
+
+def render_plan_fmt(+fmt: String, +plan: Diff.DiffPlan) -> String:
+  pick_str(String.eq(fmt, "bend"), Emit.emit_diff_bend("next_migration", plan),
+    pick_str(String.eq(fmt, "json"), Batch.encode_diff_plan_json("next_migration", plan) ++ "\n",
+      Emit.render_diff_sql_preview(plan)))
+
+def run_plan_cmd(+fmt: String, mp: Maybe<&2, Diff.DiffPlan>) -> IO(U32):
+  match mp:
+    case None{}:
+      do IO<U32>:
+        _ : Unit <- IO.print("bend-orm: no DiffPlan provided\n")
+        IO.pure(U32, (1 : U32))
+    case Some{+plan}:
+      do IO<U32>:
+        _ : Unit <- IO.print(render_plan_fmt(fmt, plan))
+        IO.pure(U32, bool_exit(Diff.has_destructive(plan)))
+
+type StatusAcc is Data:
+  StatusAcc{text: String, drifted: Bool}
+
+def format_status_match(eq: Bool, fname: String, stored: String, csum: String) -> StatusAcc:
+  match eq:
+    case True{}: StatusAcc{"[applied] " ++ fname ++ " (" ++ csum ++ ")\n", False{}}
+    case False{}: StatusAcc{"[DRIFT!]  " ++ fname ++ " (db=" ++ stored ++ ", local=" ++ csum ++ ")\n", True{}}
+
+def format_status_one(found: Maybe<&2, String>, fname: String, +csum: String) -> StatusAcc:
+  match found:
+    case None{}: StatusAcc{"[pending] " ++ fname ++ " (" ++ csum ++ ")\n", False{}}
+    case Some{+stored}: format_status_match(String.eq(stored, csum), fname, stored, csum)
+
+def merge_status(a: StatusAcc, b: StatusAcc) -> StatusAcc:
+  match a:
+    case StatusAcc{ta, da}:
+      match b:
+        case StatusAcc{tb, db}: StatusAcc{ta ++ tb, Bool.or(da, db)}
+
+def format_status_lines(+ledger: List<&2, Client.AppliedEntry>, ms: List<&2, Mig.Migration>) -> StatusAcc:
+  match ms:
+    case Nil{}: StatusAcc{"", False{}}
+    case Con{+m, rest}:
+      +fname : String = Mig.filename(m)
+      merge_status(
+        format_status_one(Client.find_applied_checksum(ledger, fname), fname, Mig.migration_checksum(m)),
+        format_status_lines(ledger, rest)
+      )
+
+def print_status_acc(st: StatusAcc) -> IO(U32):
+  match st:
+    case StatusAcc{report, drifted}:
+      do IO<U32>:
+        _ : Unit <- IO.print(report)
+        IO.pure(U32, bool_exit(drifted))
+
+def print_status_result(ms: List<&2, Mig.Migration>, r: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U32):
+  match r:
+    case Fail{e}:
+      do IO<U32>:
+        _ : Unit <- IO.print("ERROR: " ++ e ++ "\n")
+        IO.pure(U32, (1 : U32))
+    case Done{resp}:
+      match resp:
+        case Decode.BatchErr{e}:
+          do IO<U32>:
+            _ : Unit <- IO.print("ERROR: " ++ e ++ "\n")
+            IO.pure(U32, (1 : U32))
+        case Decode.BatchOk{sets}:
+          ledger : List<&2, Client.AppliedEntry> = Client.rows_to_applied(Decode.result_rows(Decode.BatchOk{sets}, 1n))
+          print_status_acc(format_status_lines(ledger, ms))
+
+def run_status(cfg: Client.D1Config, ms: List<&2, Mig.Migration>) -> IO(U32):
+  init_steps : List<&2, Mig.MigrationStep> = [
+    Mig.MStepDdl{Mig.d1_migrations_ledger_table()},
+    Mig.MStepQuery{Mig.list_applied_checksums_query()}
+  ]
+  do IO<U32>:
+    r : Result<&2, &2, String, Decode.BatchResponse> <- Client.exec_payload_cfg(cfg, Batch.encode_stmts(Mig.par_compile_steps(init_steps)))
+    print_status_result(ms, r)
+
+def join_names(xs: List<&2, String>) -> String:
+  match xs:
+    case Nil{}: "(none)"
+    case Con{h, t}: String.join(Con{h, t}, ", ")
+
+def print_apply_result(r: Result<&2, &2, String, Client.MigrateReport>) -> IO(U32):
+  match r:
+    case Fail{e}:
+      do IO<U32>:
+        _ : Unit <- IO.print("ERROR: " ++ e ++ "\n")
+        IO.pure(U32, (1 : U32))
+    case Done{rep}:
+      match rep:
+        case Client.MigrateReport{applied, skipped}:
+          do IO<U32>:
+            _ : Unit <- IO.print("APPLIED: " ++ join_names(applied) ++ "\nSKIPPED: " ++ join_names(skipped) ++ "\n")
+            IO.pure(U32, (0 : U32))
+
+def run_apply(+cfg: Client.D1Config, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(U32):
+  do IO<U32>:
+    r : Result<&2, &2, String, Client.MigrateReport> <- Client.apply_pending_migrations_cfg(cfg, ms, applied_at)
+    print_apply_result(r)
+
+def pick_io_u32(cond: Bool, when_true: IO(U32), when_false: IO(U32)) -> IO(U32):
+  match cond:
+    case True{}: when_true
+    case False{}: when_false
+
+def run_migration_cli(+cmd: String, +cfg: Client.D1Config, +ms: List<&2, Mig.Migration>, +plan: Maybe<&2, Diff.DiffPlan>, +applied_at: String) -> IO(U32):
+  pick_io_u32(Bool.or(String.eq(cmd, "diff"), String.eq(cmd, "sql")), run_plan_cmd("sql", plan),
+  pick_io_u32(String.eq(cmd, "bend"), run_plan_cmd("bend", plan),
+  pick_io_u32(String.eq(cmd, "json"), run_plan_cmd("json", plan),
+  pick_io_u32(String.eq(cmd, "apply"), run_apply(cfg, ms, applied_at),
+  pick_io_u32(String.eq(cmd, "status"), run_status(cfg, ms),
+    do IO<U32>:
+      _ : Unit <- IO.print("Usage: BEND_ORM_CMD=status|apply|diff|sql|bend|json\n")
+      IO.pure(U32, (1 : U32)))))))
+
+def opt_token_if(empty: Bool, tok: String) -> Maybe<&2, String>:
+  match empty:
+    case True{}: None{}
+    case False{}: Some{tok}
+
+def opt_token(+tok: String) -> Maybe<&2, String>:
+  opt_token_if(String.is_empty(tok), tok)
+
+def run_migration_cli_env(+ms: List<&2, Mig.Migration>, +plan: Maybe<&2, Diff.DiffPlan>) -> IO(U32):
+  do IO<U32>:
+    cmd : String <- Client.env_or("BEND_ORM_CMD", "status")
+    url : String <- Client.env_or("D1_URL", "http://127.0.0.1:8787/batch")
+    tok : String <- Client.env_or("D1_TOKEN", "")
+    ts  : String <- Client.env_or("BEND_ORM_APPLIED_AT", "1970-01-01T00:00:00Z")
+    run_migration_cli(cmd, Client.D1Config{url, opt_token(tok)}, ms, plan, ts)
