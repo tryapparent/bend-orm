@@ -75,6 +75,21 @@ def parse_nat_go(s: String, acc: Maybe<&2, Nat>, seen: Bool) -> Maybe<&2, Nat>:
 def parse_nat(s: String) -> Maybe<&2, Nat>:
   parse_nat_go(s, Some{0n}, False{})
 
+def wrap_signed(neg: Bool, m: Maybe<&2, Nat>) -> Maybe<&2, S.SignedInt>:
+  match m:
+    case None{}: None{}
+    case Some{mag}: Some{S.SignedInt{neg, mag}}
+
+def parse_int_sign(is_neg: Bool, ch: Char, rest: String) -> Maybe<&2, S.SignedInt>:
+  match is_neg:
+    case True{}: wrap_signed(True{}, parse_nat(rest))
+    case False{}: wrap_signed(False{}, parse_nat(SCon{ch, rest}))
+
+def parse_int(s: String) -> Maybe<&2, S.SignedInt>:
+  match s:
+    case SNil{}: None{}
+    case SCon{+ch, rest}: parse_int_sign(Char.is_eq(ch, '-'), ch, rest)
+
 # Convert affine Json.Val into Data-kinded Cell / Row / BatchResponse.
 def json_to_cell(v: Json.Val) -> Cell:
   match v:
@@ -418,3 +433,102 @@ def par_map_rows(~A: Data, ~f: Row -> A, rows: List<&2, Row>) -> List<&2, A>:
     16n,
     rows
   )
+
+# Signed integer & Result-based typed decoders with column-level error messages
+# -----------------------------------------------------------------------------
+
+def cell_kind_name(c: Cell) -> String:
+  match c:
+    case CNull{}: "NULL"
+    case CBool{_}: "BOOL"
+    case CNum{_}: "NUM"
+    case CText{_}: "TEXT"
+    case CJson{_}: "JSON"
+
+def cell_to_int(c: Cell) -> Maybe<&2, S.SignedInt>:
+  match c:
+    case CNum{raw}: parse_int(raw)
+    case CText{s}: parse_int(s)
+    case _: None{}
+
+def maybe_cell_int(m: Maybe<&2, Cell>) -> Maybe<&2, S.SignedInt>:
+  match m:
+    case None{}: None{}
+    case Some{c}: cell_to_int(c)
+
+def row_int(row: Row, key: String) -> Maybe<&2, S.SignedInt>:
+  maybe_cell_int(row_cell(row, key))
+
+def get_int(row: Row, c: S.IntCol) -> Maybe<&2, S.SignedInt>:
+  row_int(row, S.int_col_name(c))
+
+def req_err(col: String, expected: String, mc: Maybe<&2, Cell>) -> String:
+  match mc:
+    case None{}: "decode:" ++ col ++ ":missing"
+    case Some{c}: "decode:" ++ col ++ ":expected_" ++ expected ++ "_got_" ++ cell_kind_name(c)
+
+def finish_req(-A: Data, col: String, expected: String, mc: Maybe<&2, Cell>, parsed: Maybe<&2, A>) -> Result<&2, &2, String, A>:
+  match parsed:
+    case Some{v}: Done{v}
+    case None{}: Fail{req_err(col, expected, mc)}
+
+def finish_opt(-A: Data, col: String, expected: String, mc: Maybe<&2, Cell>, parsed: Maybe<&2, A>) -> Result<&2, &2, String, Maybe<&2, A>>:
+  match mc:
+    case None{}: Done{None{}}
+    case Some{c}:
+      match c:
+        case CNull{}: Done{None{}}
+        case other:
+          match parsed:
+            case Some{v}: Done{Some{v}}
+            case None{}: Fail{"decode:" ++ col ++ ":expected_" ++ expected ++ "_got_" ++ cell_kind_name(other)}
+
+def req_text(row: Row, c: S.TextCol) -> Result<&2, &2, String, String>:
+  +k : String = S.text_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_req(String, k, "TEXT", mc, maybe_cell_text(mc))
+
+def req_nat(row: Row, c: S.NatCol) -> Result<&2, &2, String, Nat>:
+  +k : String = S.nat_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_req(Nat, k, "NAT", mc, maybe_cell_nat(mc))
+
+def req_int(row: Row, c: S.IntCol) -> Result<&2, &2, String, S.SignedInt>:
+  +k : String = S.int_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_req(S.SignedInt, k, "INT", mc, maybe_cell_int(mc))
+
+def req_u32(row: Row, c: S.U32Col) -> Result<&2, &2, String, U32>:
+  +k : String = S.u32_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_req(U32, k, "U32", mc, maybe_cell_u32(mc))
+
+def req_bool(row: Row, c: S.BoolCol) -> Result<&2, &2, String, Bool>:
+  +k : String = S.bool_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_req(Bool, k, "BOOL", mc, maybe_cell_bool(mc))
+
+def opt_text(row: Row, c: S.NullTextCol) -> Result<&2, &2, String, Maybe<&2, String>>:
+  +k : String = S.null_text_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_opt(String, k, "TEXT", mc, maybe_cell_text(mc))
+
+def opt_nat(row: Row, c: S.NullNatCol) -> Result<&2, &2, String, Maybe<&2, Nat>>:
+  +k : String = S.null_nat_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_opt(Nat, k, "NAT", mc, maybe_cell_nat(mc))
+
+def opt_int(row: Row, c: S.NullIntCol) -> Result<&2, &2, String, Maybe<&2, S.SignedInt>>:
+  +k : String = S.null_int_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_opt(S.SignedInt, k, "INT", mc, maybe_cell_int(mc))
+
+def opt_u32(row: Row, c: S.NullU32Col) -> Result<&2, &2, String, Maybe<&2, U32>>:
+  +k : String = S.null_u32_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_opt(U32, k, "U32", mc, maybe_cell_u32(mc))
+
+def opt_bool(row: Row, c: S.NullBoolCol) -> Result<&2, &2, String, Maybe<&2, Bool>>:
+  +k : String = S.null_bool_col_name(c)
+  +mc : Maybe<&2, Cell> = row_cell(row, k)
+  finish_opt(Bool, k, "BOOL", mc, maybe_cell_bool(mc))
