@@ -51,3 +51,13 @@ def par_reduce(~A: Data, ~B: Data, ~leaf: A -> B, ~combine: B -> B -> B, tree: P
 
 def par_batch(~A: Data, ~B: Data, ~leaf: List<&2, A> -> B, ~combine: B -> B -> B, chunk_size: Nat, xs: List<&2, A>) -> B:
   par_reduce(~List<&2, A>, ~B, ~leaf, ~combine, chunk_tree(A, chunk_size, xs))
+
+def par_reduce_ctx(~C: Data, ~A: Data, ~B: Data, ~leaf: C -> A -> B, ~combine: B -> B -> B, +ctx: C, tree: ParTree<A>) -> B:
+  match tree:
+    case PTLeaf{value}: leaf(ctx, value)
+    case PTNode{left, right}:
+      a b = par_reduce_ctx(~C, ~A, ~B, ~leaf, ~combine, ctx, left) par_reduce_ctx(~C, ~A, ~B, ~leaf, ~combine, ctx, right)
+      combine(a, b)
+
+def par_batch_ctx(~C: Data, ~A: Data, ~B: Data, ~leaf: C -> List<&2, A> -> B, ~combine: B -> B -> B, chunk_size: Nat, +ctx: C, xs: List<&2, A>) -> B:
+  par_reduce_ctx(~C, ~List<&2, A>, ~B, ~leaf, ~combine, ctx, chunk_tree(A, chunk_size, xs))

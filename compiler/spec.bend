@@ -239,7 +239,7 @@ def par_compile_schema(+if_not_exists: Bool, s: SchemaSpec) -> List<&2, Ast.SqlS
   Ddl.par_compile_ddl_all(schema_to_ddls(if_not_exists, s))
 
 def render_schema_sql(+if_not_exists: Bool, s: SchemaSpec) -> String:
-  Mig.render_stmts_sql(Ddl.compile_ddl_all(schema_to_ddls(if_not_exists, s)))
+  Mig.par_render_stmts_sql(par_compile_schema(if_not_exists, s))
 
 # Derivation 2: Typed Query Handles (S.Table, S.TextCol, S.NatCol, ...)
 # ---------------------------------------------------------------------

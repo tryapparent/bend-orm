@@ -4,6 +4,7 @@ import ./compile.bend as Compile
 import ./ddl.bend as Ddl
 import ./diff.bend as Diff
 import ./migrate.bend as Mig
+import ./parallel.bend as Par
 
 # Reviewable SQL preview & Bend2 source code emitter for generated migrations.
 # Lets developers and agents diff (prev, next), inspect destructive-change
@@ -105,10 +106,20 @@ def bend_step_lines(xs: List<&2, Mig.MigrationStep>) -> String:
     case Con{s, rest}:
       Compile.join_pair(emit_one_step(s), ",\n", bend_step_lines(rest))
 
+def par_bend_step_lines(xs: List<&2, Mig.MigrationStep>) -> String:
+  Par.par_batch(
+    ~Mig.MigrationStep,
+    ~String,
+    ~chunk => bend_step_lines(chunk),
+    ~a => b => Compile.join_pair(a, ",\n", b),
+    4n,
+    xs
+  )
+
 def emit_steps_body(xs: List<&2, Mig.MigrationStep>) -> String:
   match xs:
     case Nil{}: "Nil{}"
-    case Con{s, rest}: "[\n" ++ bend_step_lines(Con{s, rest}) ++ "\n  ]"
+    case Con{s, rest}: "[\n" ++ par_bend_step_lines(Con{s, rest}) ++ "\n  ]"
 
 def emit_migration_bend(fn_name: String, m: Mig.Migration) -> String:
   match m:

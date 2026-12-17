@@ -81,6 +81,16 @@ def compile_migrations(ms: List<&2, Migration>) -> List<&2, Ast.SqlStmt>:
     case Con{m, rest}:
       List.append(&2, Ast.SqlStmt, compile_migration(m), compile_migrations(rest))
 
+def par_compile_migrations(ms: List<&2, Migration>) -> List<&2, Ast.SqlStmt>:
+  Par.par_batch(
+    ~Migration,
+    ~List<&2, Ast.SqlStmt>,
+    ~xs => compile_migrations(xs),
+    ~a => b => List.append(&2, Ast.SqlStmt, a, b),
+    2n,
+    ms
+  )
+
 # Deterministic SQL rendering for Wrangler d1_migrations .sql files.
 def render_stmts_sql(stmts: List<&2, Ast.SqlStmt>) -> String:
   match stmts:
@@ -88,17 +98,37 @@ def render_stmts_sql(stmts: List<&2, Ast.SqlStmt>) -> String:
     case Con{s, rest}:
       Compile.stmt_sql(s) ++ ";\n" ++ render_stmts_sql(rest)
 
+def par_render_stmts_sql(stmts: List<&2, Ast.SqlStmt>) -> String:
+  Par.par_batch(
+    ~Ast.SqlStmt,
+    ~String,
+    ~xs => render_stmts_sql(xs),
+    ~a => b => a ++ b,
+    4n,
+    stmts
+  )
+
 def render_migration_sql(m: Migration) -> String:
   match m:
     case Migration{version, name, steps}:
       "-- Migration: " ++ version ++ "_" ++ name ++ "\n"
-        ++ render_stmts_sql(compile_steps(steps))
+        ++ par_render_stmts_sql(par_compile_steps(steps))
 
-def render_migrations_sql(ms: List<&2, Migration>) -> String:
+def render_migrations_sql_seq(ms: List<&2, Migration>) -> String:
   match ms:
     case Nil{}: ""
     case Con{m, rest}:
-      render_migration_sql(m) ++ render_migrations_sql(rest)
+      render_migration_sql(m) ++ render_migrations_sql_seq(rest)
+
+def render_migrations_sql(ms: List<&2, Migration>) -> String:
+  Par.par_batch(
+    ~Migration,
+    ~String,
+    ~xs => render_migrations_sql_seq(xs),
+    ~a => b => a ++ b,
+    2n,
+    ms
+  )
 
 # Standard SQLite table-rebuild sequence (used when widening CHECK constraints
 # or altering column constraints):

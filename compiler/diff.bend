@@ -3,6 +3,7 @@ import ./ast.bend as Ast
 import ./compile.bend as Compile
 import ./ddl.bend as Ddl
 import ./migrate.bend as Mig
+import ./parallel.bend as Par
 import ./spec.bend as Spec
 
 # Pure Bend2 declarative schema differ: (prev, next, hints) -> explicit Migration
@@ -565,14 +566,32 @@ def topo_sort_go(fuel: Nat, rem: List<&2, Spec.TableSpec>, +all_names: List<&2, 
 def topo_sort_tables(+ts: List<&2, Spec.TableSpec>) -> List<&2, Spec.TableSpec>:
   topo_sort_go(List.length(&2, Spec.TableSpec, ts), ts, table_names(ts), Nil{})
 
-# Top-level schema differ
-# -----------------------
+# Top-level schema differ (fork-join parallel across tables)
+# ----------------------------------------------------------
+
+type DiffCtx is Data:
+  DiffCtx{tables: List<&2, Spec.TableSpec>, hints: List<&2, RenameHint>}
+
+def diff_next_chunk(ctx: DiffCtx, xs: List<&2, Spec.TableSpec>) -> TableDiff:
+  match ctx:
+    case DiffCtx{prev_tables, hints}: diff_next_tables(prev_tables, xs, hints)
+
+def drop_chunk(ctx: DiffCtx, xs: List<&2, Spec.TableSpec>) -> TableDiff:
+  match ctx:
+    case DiffCtx{next_tables, hints}: collect_dropped_tables(xs, next_tables, hints)
+
+def par_diff_next_tables(prev_tables: List<&2, Spec.TableSpec>, next_tables: List<&2, Spec.TableSpec>, hints: List<&2, RenameHint>) -> TableDiff:
+  Par.par_batch_ctx(~DiffCtx, ~Spec.TableSpec, ~TableDiff, ~c => xs => diff_next_chunk(c, xs), ~a => b => merge_table_diffs(a, b), 2n, DiffCtx{prev_tables, hints}, next_tables)
+
+def par_collect_dropped_tables(prev_tables: List<&2, Spec.TableSpec>, next_tables: List<&2, Spec.TableSpec>, hints: List<&2, RenameHint>) -> TableDiff:
+  Par.par_batch_ctx(~DiffCtx, ~Spec.TableSpec, ~TableDiff, ~c => xs => drop_chunk(c, xs), ~a => b => merge_table_diffs(a, b), 2n, DiffCtx{next_tables, hints}, prev_tables)
 
 def diff_schema(prev: Spec.SchemaSpec, next: Spec.SchemaSpec, +hints: List<&2, RenameHint>, version: String, name: String) -> DiffPlan:
   +prev_ts : List<&2, Spec.TableSpec> = Spec.schema_spec_tables(prev)
   +next_ts : List<&2, Spec.TableSpec> = topo_sort_tables(Spec.schema_spec_tables(next))
   drop_order_prev : List<&2, Spec.TableSpec> = List.reverse(&2, Spec.TableSpec, topo_sort_tables(prev_ts))
-  build_diff_plan(version, name, merge_table_diffs(diff_next_tables(prev_ts, next_ts, hints), collect_dropped_tables(drop_order_prev, next_ts, hints)))
+  fwd drops = par_diff_next_tables(prev_ts, next_ts, hints) par_collect_dropped_tables(drop_order_prev, next_ts, hints)
+  build_diff_plan(version, name, merge_table_diffs(fwd, drops))
 
 def diff_migration(prev: Spec.SchemaSpec, next: Spec.SchemaSpec, +hints: List<&2, RenameHint>, version: String, name: String) -> Mig.Migration:
   plan_migration(diff_schema(prev, next, hints, version, name))
