@@ -1,0 +1,124 @@
+import Base
+import ./ast.bend as Ast
+import ./compile.bend as Compile
+import ./ddl.bend as Ddl
+import ./diff.bend as Diff
+import ./migrate.bend as Mig
+
+# Reviewable SQL preview & Bend2 source code emitter for generated migrations.
+# Lets developers and agents diff (prev, next), inspect destructive-change
+# warnings and SQL preview, and emit explicit versioned Bend2 migration code.
+
+def render_destructive_warning(prefix: String, d: Diff.DestructiveChange) -> String:
+  match d:
+    case Diff.DropTableChange{t}:
+      prefix ++ "WARNING: DESTRUCTIVE DROP TABLE " ++ Compile.quote_ident(t)
+        ++ " (add RenameTable hint if this is a rename)\n"
+    case Diff.DropColumnChange{t, c}:
+      prefix ++ "WARNING: DESTRUCTIVE DROP COLUMN " ++ Compile.quote_ident(t) ++ "."
+        ++ Compile.quote_ident(c) ++ " (add RenameColumn hint if this is a rename)\n"
+
+def render_destructive_warnings(+prefix: String, ds: List<&2, Diff.DestructiveChange>) -> String:
+  match ds:
+    case Nil{}: ""
+    case Con{d, rest}:
+      render_destructive_warning(prefix, d) ++ render_destructive_warnings(prefix, rest)
+
+def render_diff_sql_preview(plan: Diff.DiffPlan) -> String:
+  match plan:
+    case Diff.DiffPlan{m, ds}:
+      render_destructive_warnings("-- ", ds) ++ Mig.render_migration_sql(m)
+
+# Bend2 string literal escaping
+# -----------------------------
+
+def escape_nl(eq: Bool, ch: Char, tail: String) -> String:
+  match eq:
+    case True{}: "\\n" ++ tail
+    case False{}: SCon{ch, tail}
+
+def escape_quote(eq: Bool, +ch: Char, tail: String) -> String:
+  match eq:
+    case True{}: "\\\"" ++ tail
+    case False{}: escape_nl(Char.is_eq(ch, '\n'), ch, tail)
+
+def escape_backslash(eq: Bool, +ch: Char, tail: String) -> String:
+  match eq:
+    case True{}: "\\\\" ++ tail
+    case False{}: escape_quote(Char.is_eq(ch, '"'), ch, tail)
+
+def escape_bend_chars(s: String) -> String:
+  match s:
+    case SNil{}: ""
+    case SCon{+ch, rest}:
+      escape_backslash(Char.is_eq(ch, '\\'), ch, escape_bend_chars(rest))
+
+def bend_str(s: String) -> String:
+  "\"" ++ escape_bend_chars(s) ++ "\""
+
+def bend_bool(b: Bool) -> String:
+  match b:
+    case True{}: "True{}"
+    case False{}: "False{}"
+
+def bend_str_list_items(xs: List<&2, String>) -> String:
+  match xs:
+    case Nil{}: ""
+    case Con{s, rest}:
+      Compile.join_pair(bend_str(s), ", ", bend_str_list_items(rest))
+
+def bend_str_list(xs: List<&2, String>) -> String:
+  match xs:
+    case Nil{}: "Nil{}"
+    case Con{s, rest}: "[" ++ bend_str_list_items(Con{s, rest}) ++ "]"
+
+def emit_ddl_step(d: Ddl.DdlStmt) -> String:
+  match d:
+    case Ddl.AlterRenameTable{t, new_t}:
+      "    Ddl.step_ddl(Ddl.alter_rename_table(" ++ bend_str(t) ++ ", " ++ bend_str(new_t) ++ "))"
+    case Ddl.AlterRenameColumn{t, oc, nc}:
+      "    Ddl.step_ddl(Ddl.alter_rename_column(" ++ bend_str(t) ++ ", " ++ bend_str(oc) ++ ", " ++ bend_str(nc) ++ "))"
+    case Ddl.DropTable{True{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_table_if_exists(" ++ bend_str(name) ++ "))"
+    case Ddl.DropTable{False{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_table(" ++ bend_str(name) ++ "))"
+    case Ddl.DropIndex{True{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_index_if_exists(" ++ bend_str(name) ++ "))"
+    case Ddl.DropIndex{False{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_index(" ++ bend_str(name) ++ "))"
+    case Ddl.CreateIndex{False{}, True{}, name, tbl, cols, None{}}:
+      "    Ddl.step_ddl(Ddl.create_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
+    case Ddl.CreateIndex{True{}, True{}, name, tbl, cols, None{}}:
+      "    Ddl.step_ddl(Ddl.create_unique_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
+    case other:
+      "    Ddl.step_query(Orm.raw(" ++ bend_str(Ddl.render_ddl(other)) ++ ", Nil{}))"
+
+def emit_one_step(s: Mig.MigrationStep) -> String:
+  match s:
+    case Mig.MStepDdl{d}: emit_ddl_step(d)
+    case Mig.MStepQuery{q}:
+      "    Ddl.step_query(Orm.raw(" ++ bend_str(Compile.stmt_sql(Compile.compile(q))) ++ ", Nil{}))"
+
+def bend_step_lines(xs: List<&2, Mig.MigrationStep>) -> String:
+  match xs:
+    case Nil{}: ""
+    case Con{s, rest}:
+      Compile.join_pair(emit_one_step(s), ",\n", bend_step_lines(rest))
+
+def emit_steps_body(xs: List<&2, Mig.MigrationStep>) -> String:
+  match xs:
+    case Nil{}: "Nil{}"
+    case Con{s, rest}: "[\n" ++ bend_step_lines(Con{s, rest}) ++ "\n  ]"
+
+def emit_migration_bend(fn_name: String, m: Mig.Migration) -> String:
+  match m:
+    case Mig.Migration{+ver, +name, steps}:
+      "# Generated migration: " ++ ver ++ "_" ++ name ++ "\n"
+        ++ "def " ++ fn_name ++ "() -> MigT.Migration:\n"
+        ++ "  Ddl.migration(" ++ bend_str(ver) ++ ", " ++ bend_str(name) ++ ", "
+        ++ emit_steps_body(steps) ++ ")\n"
+
+def emit_diff_bend(fn_name: String, plan: Diff.DiffPlan) -> String:
+  match plan:
+    case Diff.DiffPlan{m, ds}:
+      render_destructive_warnings("# ", ds) ++ emit_migration_bend(fn_name, m)

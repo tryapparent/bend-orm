@@ -123,6 +123,26 @@ def render_op(op: Ast.BinOp) -> String:
     case Ast.OpOr{}: " OR "
     case Ast.OpAdd{}: " + "
     case Ast.OpSub{}: " - "
+    case Ast.OpLike{}: " LIKE "
+    case Ast.OpGlob{}: " GLOB "
+    case Ast.OpConcat{}: " || "
+
+def render_cast_type(ct: Ast.CastType) -> String:
+  match ct:
+    case Ast.CastText{}: "TEXT"
+    case Ast.CastInteger{}: "INTEGER"
+    case Ast.CastReal{}: "REAL"
+    case Ast.CastBlob{}: "BLOB"
+
+def render_group_clause(cols: List<&2, String>) -> String:
+  match cols:
+    case Nil{}: ""
+    case Con{c, rest}: " GROUP BY " ++ join_idents(Con{c, rest})
+
+def render_union_kw(all: Bool) -> String:
+  match all:
+    case True{}: " UNION ALL "
+    case False{}: " UNION "
 
 def render_join_kind(k: Ast.JoinKind) -> String:
   match k:
@@ -160,6 +180,11 @@ def render_alias(s: String, alias: Maybe<&2, String>) -> String:
   match alias:
     case None{}: s
     case Some{a}: s ++ " AS " ++ quote_ident(a)
+
+def render_from_alias(mf: Maybe<&2, String>, alias: Maybe<&2, String>) -> String:
+  match mf:
+    case None{}: ""
+    case Some{tbl}: " FROM " ++ render_alias(quote_ident(tbl), alias)
 
 def render_returning(cols: List<&2, String>) -> String:
   match cols:
@@ -266,12 +291,27 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
           Out{"MIN(" ++ sa ++ ", " ++ sb ++ ")", st2}))
     case Ast.ESum{inner}:
       out_wrap(compile_expr(inner, st), "SUM(", ")")
+    case Ast.EAvg{inner}:
+      out_wrap(compile_expr(inner, st), "AVG(", ")")
     case Ast.ECount{inner}:
       out_wrap(compile_expr(inner, st), "COUNT(", ")")
+    case Ast.ECountDistinct{inner}:
+      out_wrap(compile_expr(inner, st), "COUNT(DISTINCT ", ")")
     case Ast.ECountAll{}:
       Out{"COUNT(*)", st}
     case Ast.ELength{inner}:
       out_wrap(compile_expr(inner, st), "length(", ")")
+    case Ast.ELower{inner}:
+      out_wrap(compile_expr(inner, st), "lower(", ")")
+    case Ast.EUpper{inner}:
+      out_wrap(compile_expr(inner, st), "upper(", ")")
+    case Ast.ECase{cond, then_e, else_e}:
+      out_bind(compile_expr(cond, st), sc => st1 =>
+        out_bind(compile_expr(then_e, st1), st_sql => st2 =>
+          out_bind(compile_expr(else_e, st2), se => st3 =>
+            Out{"(CASE WHEN " ++ sc ++ " THEN " ++ st_sql ++ " ELSE " ++ se ++ " END)", st3})))
+    case Ast.ECast{inner, ct}:
+      out_wrap(compile_expr(inner, st), "CAST(", " AS " ++ render_cast_type(ct) ++ ")")
     case Ast.EJsonValid{inner}:
       out_wrap(compile_expr(inner, st), "json_valid(", ")")
     case Ast.EJsonExtract{doc, path}:
@@ -290,6 +330,14 @@ def compile_exprs(xs: List<&2, Ast.Expr>, st: St) -> Out:
         out_bind(compile_exprs(rest, st1), tail => st2 =>
           Out{join_pair(s, ", ", tail), st2}))
 
+def compile_expr_rows(rows: List<&2, List<&2, Ast.Expr>>, st: St) -> Out:
+  match rows:
+    case Nil{}: Out{"", st}
+    case Con{row, rest}:
+      out_bind(compile_exprs(row, st), s => st1 =>
+        out_bind(compile_expr_rows(rest, st1), tail => st2 =>
+          Out{join_pair("(" ++ s ++ ")", ", ", tail), st2}))
+
 def compile_joins(js: List<&2, Ast.Join>, st: St) -> Out:
   match js:
     case Nil{}: Out{"", st}
@@ -299,6 +347,10 @@ def compile_joins(js: List<&2, Ast.Join>, st: St) -> Out:
           out_bind(compile_expr(on, st), on_sql => st1 =>
             out_bind(compile_joins(rest, st1), tail => st2 =>
               Out{render_join_kind(kind) ++ quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}))
+        case Ast.JoinAlias{kind, table, alias, on}:
+          out_bind(compile_expr(on, st), on_sql => st1 =>
+            out_bind(compile_joins(rest, st1), tail => st2 =>
+              Out{render_join_kind(kind) ++ quote_ident(table) ++ " AS " ++ quote_ident(alias) ++ " ON " ++ on_sql ++ tail, st2}))
 
 def compile_select_items(xs: List<&2, Ast.SelectItem>, st: St) -> Out:
   match xs:
@@ -336,6 +388,10 @@ def compile_pred(p: Ast.Pred, st: St) -> Out:
           Out{"((" ++ sub_sql ++ ")" ++ render_op(op) ++ rhs_sql ++ ")", st2}))
     case Ast.PTupleEq{cols, sub}:
       out_wrap(compile_subquery(sub, st), "((" ++ join_idents(cols) ++ ") = (", "))")
+    case Ast.PExists{sub}:
+      out_wrap(compile_subquery(sub, st), "EXISTS (", ")")
+    case Ast.PNotExists{sub}:
+      out_wrap(compile_subquery(sub, st), "NOT EXISTS (", ")")
 
 def compile_maybe_pred(pre: String, mp: Maybe<&2, Ast.Pred>, st: St) -> Out:
   match mp:
@@ -352,6 +408,17 @@ def compile_select(sq: Ast.SelectQuery, st: St) -> Out:
               out_bind(compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
                 Out{"SELECT " ++ render_distinct(distinct) ++ item_sql ++ render_from_clause(from) ++ join_sql ++ where_sql ++ render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})))))
 
+def compile_select_ex(sq: Ast.SelectQuery, from_alias: Maybe<&2, String>, group_by: List<&2, String>, having: Maybe<&2, Ast.Pred>, st: St) -> Out:
+  match sq:
+    case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
+      out_bind(compile_select_items(items, st), item_sql => st1 =>
+        out_bind(compile_joins(joins, st1), join_sql => st2 =>
+          out_bind(compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
+            out_bind(compile_maybe_pred(" HAVING ", having, st3), having_sql => st4 =>
+              out_bind(compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 =>
+                out_bind(compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 =>
+                  Out{"SELECT " ++ render_distinct(distinct) ++ item_sql ++ render_from_alias(from, from_alias) ++ join_sql ++ where_sql ++ render_group_clause(group_by) ++ having_sql ++ render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6}))))))
+
 def compile_assigns(xs: List<&2, Ast.Assign>, st: St) -> Out:
   match xs:
     case Nil{}: Out{"", st}
@@ -366,6 +433,8 @@ def compile_insert_source(src: Ast.InsertSource, st: St) -> Out:
   match src:
     case Ast.InsValues{exprs}:
       out_wrap(compile_exprs(exprs, st), "VALUES (", ")")
+    case Ast.InsMultiValues{rows}:
+      out_wrap(compile_expr_rows(rows, st), "VALUES ", "")
     case Ast.InsSelect{sub}:
       compile_select(sub, st)
 
@@ -378,11 +447,21 @@ def compile_conflict(c: Ast.Conflict, st: St) -> Out:
     case Ast.DoUpdate{target, sets}:
       out_wrap(compile_assigns(sets, st),
         " ON CONFLICT" ++ render_conflict_target(target) ++ " DO UPDATE SET ", "")
+    case Ast.DoUpdateWhere{target, target_where, sets}:
+      out_bind(compile_expr(target_where, st), w_sql => st1 =>
+        out_bind(compile_assigns(sets, st1), s_sql => st2 =>
+          Out{" ON CONFLICT" ++ render_conflict_target(target) ++ " WHERE " ++ w_sql ++ " DO UPDATE SET " ++ s_sql, st2}))
 
 def compile_query_st(q: Ast.Query, st: St) -> Out:
   match q:
     case Ast.QSelect{sq}:
       compile_select(sq, st)
+    case Ast.QSelectEx{sq, from_alias, group_by, having}:
+      compile_select_ex(sq, from_alias, group_by, having, st)
+    case Ast.QUnion{all, left, right}:
+      out_bind(compile_query_st(left, st), ls => st1 =>
+        out_bind(compile_query_st(right, st1), rs => st2 =>
+          Out{ls ++ render_union_kw(all) ++ rs, st2}))
     case Ast.QInsert{table, cols, source, conflict, returning}:
       head : String = "INSERT INTO " ++ quote_ident(table) ++ " (" ++ join_idents(cols) ++ ") "
       out_bind(compile_insert_source(source, st), src_sql => st1 =>

@@ -30,6 +30,15 @@ type BinOp is Data:
   OpOr{}
   OpAdd{}
   OpSub{}
+  OpLike{}
+  OpGlob{}
+  OpConcat{}
+
+type CastType is Data:
+  CastText{}
+  CastInteger{}
+  CastReal{}
+  CastBlob{}
 
 type OrderDir is Data:
   Asc{}
@@ -67,14 +76,21 @@ type Expr is Data:
   EMax{a: Expr, b: Expr}
   EMin{a: Expr, b: Expr}
   ESum{expr: Expr}
+  EAvg{expr: Expr}
   ECount{expr: Expr}
+  ECountDistinct{expr: Expr}
   ECountAll{}
   ELength{expr: Expr}
+  ELower{expr: Expr}
+  EUpper{expr: Expr}
+  ECase{cond: Expr, then_e: Expr, else_e: Expr}
+  ECast{expr: Expr, cast_type: CastType}
   EJsonValid{expr: Expr}
   EJsonExtract{doc: Expr, path: String}
 
 type Join is Data:
   Join{kind: JoinKind, table: String, on: Expr}
+  JoinAlias{kind: JoinKind, table: String, alias: String, on: Expr}
 
 type SelectItem is Data:
   SelItem{expr: Expr, alias: Maybe<&2, String>}
@@ -97,6 +113,8 @@ type Pred is Data:
   POr{left: Pred, right: Pred}
   PSubCmp{op: BinOp, sub: SubQuery, rhs: Expr}
   PTupleEq{cols: List<&2, String>, sub: SubQuery}
+  PExists{sub: SubQuery}
+  PNotExists{sub: SubQuery}
 
 type SelectQuery is Data:
   SelectQuery{
@@ -118,15 +136,24 @@ type Field is Data:
 
 type InsertSource is Data:
   InsValues{exprs: List<&2, Expr>}
+  InsMultiValues{rows: List<&2, List<&2, Expr>>}
   InsSelect{sub: SelectQuery}
 
 type Conflict is Data:
   NoConflict{}
   DoNothing{target: List<&2, String>}
   DoUpdate{target: List<&2, String>, sets: List<&2, Assign>}
+  DoUpdateWhere{target: List<&2, String>, target_where: Expr, sets: List<&2, Assign>}
 
 type Query is Data:
   QSelect{q: SelectQuery}
+  QSelectEx{
+    q: SelectQuery,
+    from_alias: Maybe<&2, String>,
+    group_by: List<&2, String>,
+    having: Maybe<&2, Pred>
+  }
+  QUnion{all: Bool, left: Query, right: Query}
   QInsert{
     table: String,
     cols: List<&2, String>,

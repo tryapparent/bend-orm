@@ -1,6 +1,9 @@
 import Base
 import ./compiler/ast.bend as Ast
+import ./compiler/ddl.bend as DdlT
+import ./compiler/migrate.bend as MigT
 import ./compiler/schema.bend as S
+import ./compiler/spec.bend as Spec
 import ./orm.bend as Orm
 
 # Public typed Table & Column schema helpers (Drizzle / Kysely style).
@@ -9,6 +12,21 @@ import ./orm.bend as Orm
 
 def table(name: String, pk: List<&2, String>) -> S.Table:
   S.table(name, pk)
+
+def table_from_spec(ts: Spec.TableSpec) -> S.Table:
+  Spec.table_handle(ts)
+
+def text_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.TextCol:
+  Spec.text_handle(ts, c)
+
+def nat_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NatCol:
+  Spec.nat_handle(ts, c)
+
+def u32_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.U32Col:
+  Spec.u32_handle(ts, c)
+
+def bool_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.BoolCol:
+  Spec.bool_handle(ts, c)
 
 def text_col(t: S.Table, name: String) -> S.TextCol:
   S.text_col(t, name)
@@ -137,3 +155,129 @@ def inner_join_table(q: Ast.Query, t: S.Table, on: Ast.Expr) -> Ast.Query:
 
 def left_join_table(q: Ast.Query, t: S.Table, on: Ast.Expr) -> Ast.Query:
   Orm.left_join(q, S.table_name(t), on)
+
+# Single-source-of-truth SchemaSpec -> DDL + Typed Query Handles
+# --------------------------------------------------------------
+
+def text_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.text_col(name, constraints)
+
+def nat_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.nat_col(name, constraints)
+
+def u32_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.u32_col(name, constraints)
+
+def bool_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.bool_col(name, constraints)
+
+def int_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.int_col(name, constraints)
+
+def real_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.real_col(name, constraints)
+
+def blob_col_spec(name: String, constraints: List<&2, DdlT.ColConstraint>) -> Spec.ColSpec:
+  Spec.blob_col(name, constraints)
+
+def index_spec(name: String, cols: List<&2, String>) -> Spec.IndexSpec:
+  Spec.index(name, cols)
+
+def unique_index_spec(name: String, cols: List<&2, String>) -> Spec.IndexSpec:
+  Spec.unique_index(name, cols)
+
+def partial_index_spec(name: String, cols: List<&2, String>, where_pred: Ast.Expr) -> Spec.IndexSpec:
+  Spec.partial_index(name, cols, where_pred)
+
+def partial_unique_index_spec(name: String, cols: List<&2, String>, where_pred: Ast.Expr) -> Spec.IndexSpec:
+  Spec.partial_unique_index(name, cols, where_pred)
+
+def table_spec(
+  name: String,
+  cols: List<&2, Spec.ColSpec>,
+  constraints: List<&2, DdlT.TableConstraint>,
+  indexes: List<&2, Spec.IndexSpec>
+) -> Spec.TableSpec:
+  Spec.table_spec(name, cols, constraints, indexes)
+
+def table_spec_non_strict(
+  name: String,
+  cols: List<&2, Spec.ColSpec>,
+  constraints: List<&2, DdlT.TableConstraint>,
+  indexes: List<&2, Spec.IndexSpec>
+) -> Spec.TableSpec:
+  Spec.table_spec_non_strict(name, cols, constraints, indexes)
+
+def schema_spec(tables: List<&2, Spec.TableSpec>) -> Spec.SchemaSpec:
+  Spec.schema_spec(tables)
+
+def col_spec_to_ddl(c: Spec.ColSpec) -> DdlT.ColDef:
+  Spec.col_spec_to_ddl(c)
+
+def table_spec_to_create_ddl(if_not_exists: Bool, ts: Spec.TableSpec) -> DdlT.DdlStmt:
+  Spec.table_to_create_ddl(if_not_exists, ts)
+
+def table_spec_to_index_ddls(+if_not_exists: Bool, ts: Spec.TableSpec) -> List<&2, DdlT.DdlStmt>:
+  Spec.table_to_index_ddls(if_not_exists, ts)
+
+def table_spec_to_ddls(+if_not_exists: Bool, ts: Spec.TableSpec) -> List<&2, DdlT.DdlStmt>:
+  Spec.table_to_ddls(if_not_exists, ts)
+
+def schema_spec_to_ddls(+if_not_exists: Bool, s: Spec.SchemaSpec) -> List<&2, DdlT.DdlStmt>:
+  Spec.schema_to_ddls(if_not_exists, s)
+
+def schema_spec_to_migration(version: String, name: String, +if_not_exists: Bool, s: Spec.SchemaSpec) -> MigT.Migration:
+  Spec.schema_to_migration(version, name, if_not_exists, s)
+
+def par_compile_schema_spec(+if_not_exists: Bool, s: Spec.SchemaSpec) -> List<&2, Ast.SqlStmt>:
+  Spec.par_compile_schema(if_not_exists, s)
+
+def render_schema_spec_sql(+if_not_exists: Bool, s: Spec.SchemaSpec) -> String:
+  Spec.render_schema_sql(if_not_exists, s)
+
+def find_text_col_from_spec(ts: Spec.TableSpec, +col_name: String) -> Maybe<&2, S.TextCol>:
+  Spec.find_text_handle(ts, col_name)
+
+def find_nat_col_from_spec(ts: Spec.TableSpec, +col_name: String) -> Maybe<&2, S.NatCol>:
+  Spec.find_nat_handle(ts, col_name)
+
+def find_u32_col_from_spec(ts: Spec.TableSpec, +col_name: String) -> Maybe<&2, S.U32Col>:
+  Spec.find_u32_handle(ts, col_name)
+
+def find_bool_col_from_spec(ts: Spec.TableSpec, +col_name: String) -> Maybe<&2, S.BoolCol>:
+  Spec.find_bool_handle(ts, col_name)
+
+def int_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.IntCol: Spec.int_handle(ts, c)
+def null_text_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NullTextCol: Spec.null_text_handle(ts, c)
+def null_nat_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NullNatCol: Spec.null_nat_handle(ts, c)
+def null_int_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NullIntCol: Spec.null_int_handle(ts, c)
+def null_u32_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NullU32Col: Spec.null_u32_handle(ts, c)
+def null_bool_col_from_spec(ts: Spec.TableSpec, c: Spec.ColSpec) -> S.NullBoolCol: Spec.null_bool_handle(ts, c)
+
+def int_col(t: S.Table, name: String) -> S.IntCol: S.int_col(t, name)
+def null_text_col(t: S.Table, name: String) -> S.NullTextCol: S.null_text_col(t, name)
+def null_nat_col(t: S.Table, name: String) -> S.NullNatCol: S.null_nat_col(t, name)
+def null_int_col(t: S.Table, name: String) -> S.NullIntCol: S.null_int_col(t, name)
+def i_col(c: S.IntCol) -> Ast.Expr: S.i_col(c)
+def i_eq(c: S.IntCol, neg: Bool, mag: Nat) -> Ast.Expr: S.i_eq(c, neg, mag)
+def i_lt(c: S.IntCol, neg: Bool, mag: Nat) -> Ast.Expr: S.i_lt(c, neg, mag)
+def i_gt(c: S.IntCol, neg: Bool, mag: Nat) -> Ast.Expr: S.i_gt(c, neg, mag)
+def i_field(c: S.IntCol, neg: Bool, mag: Nat) -> Ast.Field: S.i_field(c, neg, mag)
+def i_set(c: S.IntCol, neg: Bool, mag: Nat) -> Ast.Assign: S.i_set(c, neg, mag)
+def i_sel(c: S.IntCol) -> Ast.SelectItem: S.i_sel(c)
+def nt_col(c: S.NullTextCol) -> Ast.Expr: S.nt_col(c)
+def nt_is_null(c: S.NullTextCol) -> Ast.Expr: S.nt_is_null(c)
+def nt_is_not_null(c: S.NullTextCol) -> Ast.Expr: S.nt_is_not_null(c)
+def nt_sel(c: S.NullTextCol) -> Ast.SelectItem: S.nt_sel(c)
+def nt_field(c: S.NullTextCol, m: Maybe<&2, String>) -> Ast.Field: S.nt_field(c, m)
+def nt_set(c: S.NullTextCol, m: Maybe<&2, String>) -> Ast.Assign: S.nt_set(c, m)
+def nn_col(c: S.NullNatCol) -> Ast.Expr: S.nn_col(c)
+def nn_is_null(c: S.NullNatCol) -> Ast.Expr: S.nn_is_null(c)
+def nn_is_not_null(c: S.NullNatCol) -> Ast.Expr: S.nn_is_not_null(c)
+def nn_sel(c: S.NullNatCol) -> Ast.SelectItem: S.nn_sel(c)
+def nn_field(c: S.NullNatCol, m: Maybe<&2, Nat>) -> Ast.Field: S.nn_field(c, m)
+def nn_set(c: S.NullNatCol, m: Maybe<&2, Nat>) -> Ast.Assign: S.nn_set(c, m)
+def ni_col(c: S.NullIntCol) -> Ast.Expr: S.ni_col(c)
+def ni_is_null(c: S.NullIntCol) -> Ast.Expr: S.ni_is_null(c)
+def ni_sel(c: S.NullIntCol) -> Ast.SelectItem: S.ni_sel(c)
+def ni_field(c: S.NullIntCol, m: Maybe<&2, S.SignedInt>) -> Ast.Field: S.ni_field(c, m)

@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { runDdlAndJsHostVerification } from "./verify_ddl.mjs";
+import { runDdlAndJsHostVerification, runSpecAndDiffVerification } from "./verify_ddl.mjs";
 
 const execFileAsync = promisify(execFile);
 export const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -507,6 +507,9 @@ async function runCli() {
       "compiler/compile.bend",
       "compiler/ddl.bend",
       "compiler/migrate.bend",
+      "compiler/spec.bend",
+      "compiler/diff.bend",
+      "compiler/emit.bend",
       "orm.bend",
       "ddl.bend",
       "schema.bend",
@@ -527,6 +530,7 @@ async function runCli() {
       "platform/enablement/git/policy.bend",
       "publish.bend",
       "platform/enablement/bend/ddl_host.bend",
+      "platform/enablement/bend/spec_diff_host.bend",
       "platform/enablement/bend/integration.bend",
     ]) {
       checkModule(bundleDir, mod);
@@ -535,6 +539,7 @@ async function runCli() {
 
   if (stream === "d1" || stream === "platform" || stream === "all") {
     await runDdlAndJsHostVerification(loadBendPolicy);
+    await runSpecAndDiffVerification(loadBendPolicy);
     const scratch = mkdtempSync(join(rootDir, ".tmp-"));
     try {
       const { binPath } = compileNative(bundleDir, "platform/enablement/bend/integration.bend", scratch, "integration", {

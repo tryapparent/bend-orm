@@ -32,6 +32,10 @@ type ColConstraint is Data:
 type ColDef is Data:
   ColDef{name: String, col_type: ColType, constraints: List<&2, ColConstraint>}
 
+def col_def_name(cd: ColDef) -> String:
+  match cd:
+    case ColDef{name, _, _}: name
+
 type TableConstraint is Data:
   TcPrimaryKey{cols: List<&2, String>}
   TcUnique{cols: List<&2, String>}
@@ -67,6 +71,11 @@ type DdlStmt is Data:
   AlterRenameTable{
     table: String,
     new_name: String
+  }
+  AlterRenameColumn{
+    table: String,
+    old_col: String,
+    new_col: String
   }
   DropTable{
     if_exists: Bool,
@@ -216,6 +225,12 @@ def compile_ddl_st(d: DdlStmt, st: Compile.St) -> Compile.Out:
         Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1})
     case AlterRenameTable{table, new_name}:
       Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " RENAME TO " ++ Compile.quote_ident(new_name), st}
+    case AlterRenameColumn{table, old_col, new_col}:
+      Compile.Out{
+        "ALTER TABLE " ++ Compile.quote_ident(table) ++ " RENAME COLUMN "
+          ++ Compile.quote_ident(old_col) ++ " TO " ++ Compile.quote_ident(new_col),
+        st
+      }
     case DropTable{if_exists, name}:
       Compile.Out{"DROP TABLE " ++ render_if_exists(if_exists) ++ Compile.quote_ident(name), st}
     case DropIndex{if_exists, name}:

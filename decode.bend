@@ -55,3 +55,16 @@ def first_rows(resp: D.BatchResponse) -> List<&2, D.Row>:
 
 def par_map_rows(~A: Data, ~f: D.Row -> A, rows: List<&2, D.Row>) -> List<&2, A>:
   D.par_map_rows(~A, ~f, rows)
+
+def row_int(row: D.Row, key: String) -> Maybe<&2, S.SignedInt>: D.row_int(row, key)
+def get_int(row: D.Row, c: S.IntCol) -> Maybe<&2, S.SignedInt>: D.get_int(row, c)
+def req_text(row: D.Row, c: S.TextCol) -> Result<&2, &2, String, String>: D.req_text(row, c)
+def req_nat(row: D.Row, c: S.NatCol) -> Result<&2, &2, String, Nat>: D.req_nat(row, c)
+def req_int(row: D.Row, c: S.IntCol) -> Result<&2, &2, String, S.SignedInt>: D.req_int(row, c)
+def req_u32(row: D.Row, c: S.U32Col) -> Result<&2, &2, String, U32>: D.req_u32(row, c)
+def req_bool(row: D.Row, c: S.BoolCol) -> Result<&2, &2, String, Bool>: D.req_bool(row, c)
+def opt_text(row: D.Row, c: S.NullTextCol) -> Result<&2, &2, String, Maybe<&2, String>>: D.opt_text(row, c)
+def opt_nat(row: D.Row, c: S.NullNatCol) -> Result<&2, &2, String, Maybe<&2, Nat>>: D.opt_nat(row, c)
+def opt_int(row: D.Row, c: S.NullIntCol) -> Result<&2, &2, String, Maybe<&2, S.SignedInt>>: D.opt_int(row, c)
+def opt_u32(row: D.Row, c: S.NullU32Col) -> Result<&2, &2, String, Maybe<&2, U32>>: D.opt_u32(row, c)
+def opt_bool(row: D.Row, c: S.NullBoolCol) -> Result<&2, &2, String, Maybe<&2, Bool>>: D.opt_bool(row, c)

@@ -10,17 +10,38 @@ import ./ast.bend as Ast
 type Table is Data:
   Table{name: String, pk: List<&2, String>}
 
+type SignedInt is Data:
+  SignedInt{neg: Bool, mag: Nat}
+
 type TextCol is Data:
   TextCol{table: String, name: String}
 
 type NatCol is Data:
   NatCol{table: String, name: String}
 
+type IntCol is Data:
+  IntCol{table: String, name: String}
+
 type U32Col is Data:
   U32Col{table: String, name: String}
 
 type BoolCol is Data:
   BoolCol{table: String, name: String}
+
+type NullTextCol is Data:
+  NullTextCol{table: String, name: String}
+
+type NullNatCol is Data:
+  NullNatCol{table: String, name: String}
+
+type NullIntCol is Data:
+  NullIntCol{table: String, name: String}
+
+type NullU32Col is Data:
+  NullU32Col{table: String, name: String}
+
+type NullBoolCol is Data:
+  NullBoolCol{table: String, name: String}
 
 def table(name: String, pk: List<&2, String>) -> Table:
   Table{name, pk}
@@ -305,3 +326,83 @@ def u_asc(c: U32Col) -> Ast.OrderBy:
 
 def u_desc(c: U32Col) -> Ast.OrderBy:
   Ast.OrderBy{u32_col_name(c), Ast.Desc{}}
+
+# Signed IntCol & compile-time Nullable column helpers
+# ----------------------------------------------------
+
+def int_col(t: Table, name: String) -> IntCol: IntCol{table_name(t), name}
+def null_text_col(t: Table, name: String) -> NullTextCol: NullTextCol{table_name(t), name}
+def null_nat_col(t: Table, name: String) -> NullNatCol: NullNatCol{table_name(t), name}
+def null_int_col(t: Table, name: String) -> NullIntCol: NullIntCol{table_name(t), name}
+def null_u32_col(t: Table, name: String) -> NullU32Col: NullU32Col{table_name(t), name}
+def null_bool_col(t: Table, name: String) -> NullBoolCol: NullBoolCol{table_name(t), name}
+
+def int_col_name(c: IntCol) -> String:
+  match c:
+    case IntCol{_, n}: n
+
+def null_text_col_name(c: NullTextCol) -> String:
+  match c:
+    case NullTextCol{_, n}: n
+
+def null_nat_col_name(c: NullNatCol) -> String:
+  match c:
+    case NullNatCol{_, n}: n
+
+def null_int_col_name(c: NullIntCol) -> String:
+  match c:
+    case NullIntCol{_, n}: n
+
+def null_u32_col_name(c: NullU32Col) -> String:
+  match c:
+    case NullU32Col{_, n}: n
+
+def null_bool_col_name(c: NullBoolCol) -> String:
+  match c:
+    case NullBoolCol{_, n}: n
+
+def i_col(c: IntCol) -> Ast.Expr: Ast.ECol{int_col_name(c)}
+def i_eq(c: IntCol, neg: Bool, mag: Nat) -> Ast.Expr: Ast.EBin{Ast.OpEq{}, i_col(c), Ast.EParam{Ast.VInt{neg, mag}}}
+def i_lt(c: IntCol, neg: Bool, mag: Nat) -> Ast.Expr: Ast.EBin{Ast.OpLt{}, i_col(c), Ast.EParam{Ast.VInt{neg, mag}}}
+def i_gt(c: IntCol, neg: Bool, mag: Nat) -> Ast.Expr: Ast.EBin{Ast.OpGt{}, i_col(c), Ast.EParam{Ast.VInt{neg, mag}}}
+def i_field(c: IntCol, neg: Bool, mag: Nat) -> Ast.Field: Ast.Field{int_col_name(c), Ast.EParam{Ast.VInt{neg, mag}}}
+def i_set(c: IntCol, neg: Bool, mag: Nat) -> Ast.Assign: Ast.Assign{int_col_name(c), Ast.EParam{Ast.VInt{neg, mag}}}
+def i_sel(c: IntCol) -> Ast.SelectItem: Ast.SelItem{i_col(c), None{}}
+def i_asc(c: IntCol) -> Ast.OrderBy: Ast.OrderBy{int_col_name(c), Ast.Asc{}}
+def i_desc(c: IntCol) -> Ast.OrderBy: Ast.OrderBy{int_col_name(c), Ast.Desc{}}
+
+def nt_col(c: NullTextCol) -> Ast.Expr: Ast.ECol{null_text_col_name(c)}
+def nt_is_null(c: NullTextCol) -> Ast.Expr: Ast.EIsNull{nt_col(c)}
+def nt_is_not_null(c: NullTextCol) -> Ast.Expr: Ast.EIsNotNull{nt_col(c)}
+def nt_sel(c: NullTextCol) -> Ast.SelectItem: Ast.SelItem{nt_col(c), None{}}
+def nt_field(c: NullTextCol, m: Maybe<&2, String>) -> Ast.Field:
+  match m:
+    case None{}: Ast.Field{null_text_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Field{null_text_col_name(c), Ast.EParam{Ast.VText{v}}}
+def nt_set(c: NullTextCol, m: Maybe<&2, String>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{null_text_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{null_text_col_name(c), Ast.EParam{Ast.VText{v}}}
+
+def nn_col(c: NullNatCol) -> Ast.Expr: Ast.ECol{null_nat_col_name(c)}
+def nn_is_null(c: NullNatCol) -> Ast.Expr: Ast.EIsNull{nn_col(c)}
+def nn_is_not_null(c: NullNatCol) -> Ast.Expr: Ast.EIsNotNull{nn_col(c)}
+def nn_sel(c: NullNatCol) -> Ast.SelectItem: Ast.SelItem{nn_col(c), None{}}
+def nn_field(c: NullNatCol, m: Maybe<&2, Nat>) -> Ast.Field:
+  match m:
+    case None{}: Ast.Field{null_nat_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Field{null_nat_col_name(c), Ast.EParam{Ast.VNat{v}}}
+def nn_set(c: NullNatCol, m: Maybe<&2, Nat>) -> Ast.Assign:
+  match m:
+    case None{}: Ast.Assign{null_nat_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}: Ast.Assign{null_nat_col_name(c), Ast.EParam{Ast.VNat{v}}}
+
+def ni_col(c: NullIntCol) -> Ast.Expr: Ast.ECol{null_int_col_name(c)}
+def ni_is_null(c: NullIntCol) -> Ast.Expr: Ast.EIsNull{ni_col(c)}
+def ni_sel(c: NullIntCol) -> Ast.SelectItem: Ast.SelItem{ni_col(c), None{}}
+def ni_field(c: NullIntCol, m: Maybe<&2, SignedInt>) -> Ast.Field:
+  match m:
+    case None{}: Ast.Field{null_int_col_name(c), Ast.EParam{Ast.VNull{}}}
+    case Some{v}:
+      match v:
+        case SignedInt{neg, mag}: Ast.Field{null_int_col_name(c), Ast.EParam{Ast.VInt{neg, mag}}}
