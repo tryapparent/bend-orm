@@ -2,9 +2,13 @@ import Base
 import ./compiler/ast.bend as Ast
 import ./compiler/compile.bend as Compile
 import ./compiler/ddl.bend as Ddl
+import ./compiler/diff.bend as Diff
 import ./compiler/migrate.bend as Mig
+import ./compiler/schema.bend as S
+import ./compiler/spec.bend as Spec
 import ./orm.bend as Orm
 import ./ddl.bend as DdlApi
+import ./schema.bend as SchemaApi
 
 # State invariant: the next 1-based SQLite parameter index (?1, ?2, ...)
 # is always 1 + length(accumulated_params).
@@ -82,6 +86,12 @@ law exprs_preserves_wf:
   for h: st_wf(st)
   st_wf(Compile.out_st(Compile.compile_exprs(xs, st)))
 
+law expr_rows_preserves_wf:
+  for +rows: List<&2, List<&2, Ast.Expr>>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_expr_rows(rows, st)))
+
 law joins_preserves_wf:
   for +js: List<&2, Ast.Join>
   for +st: Compile.St
@@ -118,6 +128,15 @@ law select_preserves_wf:
   for +st: Compile.St
   for h: st_wf(st)
   st_wf(Compile.out_st(Compile.compile_select(sq, st)))
+
+law select_ex_preserves_wf:
+  for +sq: Ast.SelectQuery
+  for +fa: Maybe<&2, String>
+  for +gb: List<&2, String>
+  for +hv: Maybe<&2, Ast.Pred>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_select_ex(sq, fa, gb, hv, st)))
 
 law assigns_preserves_wf:
   for +xs: List<&2, Ast.Assign>
@@ -266,3 +285,122 @@ law nullif_and_upsert_sql:
   ))
     == Ast.SqlStmt{"INSERT INTO \"t\" (\"k\", \"v\") VALUES (?1, NULLIF(?2, '')) ON CONFLICT(\"k\") DO UPDATE SET \"v\" = excluded.\"v\"", [Ast.VText{"k1"}, Ast.VText{""}]}
     : Ast.SqlStmt}
+
+# Unified SchemaSpec -> DDL + typed query handle consistency laws.
+law text_handle_matches_ddl:
+  for +ts: Spec.TableSpec
+  for +c: Spec.ColSpec
+  {S.text_col_name(Spec.text_handle(ts, c)) == Ddl.col_def_name(Spec.col_spec_to_ddl(c)) : String}
+
+law nat_handle_matches_ddl:
+  for +ts: Spec.TableSpec
+  for +c: Spec.ColSpec
+  {S.nat_col_name(Spec.nat_handle(ts, c)) == Ddl.col_def_name(Spec.col_spec_to_ddl(c)) : String}
+
+law u32_handle_matches_ddl:
+  for +ts: Spec.TableSpec
+  for +c: Spec.ColSpec
+  {S.u32_col_name(Spec.u32_handle(ts, c)) == Ddl.col_def_name(Spec.col_spec_to_ddl(c)) : String}
+
+law bool_handle_matches_ddl:
+  for +ts: Spec.TableSpec
+  for +c: Spec.ColSpec
+  {S.bool_col_name(Spec.bool_handle(ts, c)) == Ddl.col_def_name(Spec.col_spec_to_ddl(c)) : String}
+
+law table_handle_matches_spec:
+  for +ts: Spec.TableSpec
+  {S.table_name(Spec.table_handle(ts)) == Spec.table_spec_name(ts) : String}
+
+# Sequential compilation state threading over any MigrationStep list.
+def compile_steps_st(xs: List<&2, Mig.MigrationStep>, st: Compile.St) -> Compile.St:
+  match xs:
+    case Nil{}: st
+    case Con{s, rest}:
+      compile_steps_st(rest, Compile.out_st(Mig.compile_step_st(s, st)))
+
+law steps_preserve_wf:
+  for +xs: List<&2, Mig.MigrationStep>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(compile_steps_st(xs, st))
+
+law schema_migration_preserves_wf:
+  for +s: Spec.SchemaSpec
+  for +ine: Bool
+  for +ver: String
+  for +name: String
+  st_wf(compile_steps_st(Mig.migration_steps(Spec.schema_to_migration(ver, name, ine, s)), Compile.st_init()))
+
+law diff_migration_preserves_wf:
+  for +prev: Spec.SchemaSpec
+  for +next: Spec.SchemaSpec
+  for +hints: List<&2, Diff.RenameHint>
+  for +ver: String
+  for +name: String
+  st_wf(compile_steps_st(Mig.migration_steps(Diff.diff_migration(prev, next, hints, ver, name)), Compile.st_init()))
+
+# Declarative schema differ laws: empty idempotence, concrete self-diff idempotence,
+# destructive-change safety guard, and rename-hint safety.
+law diff_empty_schema_empty:
+  for +hints: List<&2, Diff.RenameHint>
+  for +ver: String
+  for +name: String
+  {Mig.migration_steps(Diff.diff_migration(Spec.schema_spec(Nil{}), Spec.schema_spec(Nil{}), hints, ver, name))
+    == Nil{}
+    : List<&2, Mig.MigrationStep>}
+
+def law_sample_schema_v1() -> Spec.SchemaSpec:
+  SchemaApi.schema_spec([
+    SchemaApi.table_spec(
+      "jobs",
+      [
+        SchemaApi.text_col_spec("id", [DdlApi.primary_key(), DdlApi.not_null()]),
+        SchemaApi.text_col_spec("status", [DdlApi.not_null(), DdlApi.default_text("queued"), DdlApi.check(DdlApi.in_lit_texts(Orm.col("status"), ["queued", "done"]))]),
+        SchemaApi.nat_col_spec("attempts", [DdlApi.not_null(), DdlApi.default_nat(0n)])
+      ],
+      Nil{},
+      [SchemaApi.partial_unique_index_spec("idx_jobs_queued", ["id"], Orm.eq(Orm.col("status"), Orm.lit_text("queued")))]
+    )
+  ])
+
+def law_sample_schema_dropped() -> Spec.SchemaSpec:
+  SchemaApi.schema_spec([
+    SchemaApi.table_spec(
+      "jobs",
+      [
+        SchemaApi.text_col_spec("id", [DdlApi.primary_key(), DdlApi.not_null()]),
+        SchemaApi.text_col_spec("status", [DdlApi.not_null(), DdlApi.default_text("queued"), DdlApi.check(DdlApi.in_lit_texts(Orm.col("status"), ["queued", "done"]))])
+      ],
+      Nil{},
+      [SchemaApi.partial_unique_index_spec("idx_jobs_queued", ["id"], Orm.eq(Orm.col("status"), Orm.lit_text("queued")))]
+    )
+  ])
+
+def law_sample_schema_renamed() -> Spec.SchemaSpec:
+  SchemaApi.schema_spec([
+    SchemaApi.table_spec(
+      "jobs",
+      [
+        SchemaApi.text_col_spec("id", [DdlApi.primary_key(), DdlApi.not_null()]),
+        SchemaApi.text_col_spec("status", [DdlApi.not_null(), DdlApi.default_text("queued"), DdlApi.check(DdlApi.in_lit_texts(Orm.col("status"), ["queued", "done"]))]),
+        SchemaApi.nat_col_spec("retry_count", [DdlApi.not_null(), DdlApi.default_nat(0n)])
+      ],
+      Nil{},
+      [SchemaApi.partial_unique_index_spec("idx_jobs_queued", ["id"], Orm.eq(Orm.col("status"), Orm.lit_text("queued")))]
+    )
+  ])
+
+law diff_same_schema_empty:
+  {Mig.migration_steps(Diff.diff_migration(law_sample_schema_v1(), law_sample_schema_v1(), Nil{}, "0002", "noop"))
+    == Nil{}
+    : List<&2, Mig.MigrationStep>}
+
+law diff_drop_flagged_destructive:
+  {Diff.has_destructive(Diff.diff_schema(law_sample_schema_v1(), law_sample_schema_dropped(), Nil{}, "0002", "drop_col"))
+    == True{}
+    : Bool}
+
+law diff_rename_hint_safe:
+  {Diff.has_destructive(Diff.diff_schema(law_sample_schema_v1(), law_sample_schema_renamed(), [DdlApi.rename_column("jobs", "attempts", "retry_count")], "0002", "rename_col"))
+    == False{}
+    : Bool}

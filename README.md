@@ -10,8 +10,8 @@ Organized around flat **Value Stream-Aligned** modules (Team Topologies), each w
 
 | Value Stream | BendHub Facades | Dependencies | Purpose |
 | --- | --- | --- | --- |
-| `compiler/` | `orm.bend`, `ddl.bend`, `schema.bend`, `LAWS.bend`, `PROOF.bend` | `Base` only | Pure SQLite DML/DDL AST, ordered migrations, typed `Table`/`Col` schemas, balanced fork-join parallel batch compilation (`par_compile_all`), and 40 machine-checked proofs |
-| `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`), and native HTTP gateway client |
+| `compiler/` | `orm.bend`, `ddl.bend`, `schema.bend`, `LAWS.bend`, `PROOF.bend` | `Base` only | Pure SQLite DML/DDL AST (`GROUP BY`/`HAVING`, `CASE`, `LIKE`, `CAST`, `EXISTS`, `UNION`, bulk `INSERT`, partial-index upserts), unified `SchemaSpec` + nullability/signed `IntCol`, FK-sorted schema differ + typed Bend2 emitter, checksum ledger, fork-join `par_compile_all`, and 54 machine-checked proofs |
+| `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`, `Result`-based `req_*`/`opt_*`), authenticated HTTP client (`D1Config`, Bearer auth, SQLite error classification, batch chunking), and checksum-verified `apply_pending_migrations_cfg` runner |
 | `platform/` | — | Node >= 22.18, `clang` | Pinned Bend2 2.0.41 toolchain, static fork-join parallelism enforcer (`task_node`), live SQLite integration suite, and Bend2-authored Git hooks (`.githooks/pre-commit`, `.githooks/pre-push`) |
 
 ## Quick Example
@@ -101,17 +101,17 @@ Requires Node.js >= 22.18 (for built-in `node:sqlite` and `--experimental-transf
 ```bash
 node platform/enablement/git/install.mjs   # activate .githooks/pre-commit & pre-push
 node platform/enablement/git/verify.mjs    # verify Bend2 Git policy hooks
-node platform/enablement/bend/verify.mjs   # verify all streams, 27 proofs, fork-join sites & live SQLite
+node platform/enablement/bend/verify.mjs   # verify all streams, 54 proofs, fork-join sites & live SQLite
 ```
 
 Or run any value stream individually: `bash compiler/enablement/verify.sh`, `bash d1/enablement/verify.sh`, `bash platform/enablement/verify.sh`.
 
 This verifies:
 1. Bend2-authored Git policy (`platform/enablement/git/policy.bend`: single-stream commit scope, Bend2-first source rule, directory width, source size budget, BendHub `LICENSE`/`README.md` caps)
-2. Typechecking across all modules (`compiler/*`, `d1/*`, root facades, `publish.bend`, `platform/enablement/bend/ddl_host.bend`, `platform/enablement/bend/integration.bend`)
-3. Full proof verification of all 40 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
+2. Typechecking across all modules (`compiler/*`, `d1/*`, root facades, `publish.bend`, `platform/enablement/bend/ddl_host.bend`, `platform/enablement/bend/spec_diff_host.bend`, `platform/enablement/bend/integration.bend`)
+3. Full proof verification of all 54 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
 4. Static parallel fork-join enforcement (`>= 1` first-party `task_node` fork site in generated C) + native `clang -O3` build
-5. Live end-to-end execution of 30 native HTTP SQLite/D1 statements plus 4 declarative DDL/table-rebuild migrations and JS-compiled `{ sql, params }` prepared statements against SQLite.
+5. Live end-to-end execution of 30 native HTTP SQLite/D1 statements, 4 declarative DDL/table-rebuild migrations, and unified `SchemaSpec` + `diff(v1, v2)` migrations (rename hint, `ADD COLUMN`, index diff, 4-step `CHECK`-widening table rebuild, fresh-`v2` parity) against SQLite.
 
 ## Publishing to BendHub (CI/CD & Manual)
 

@@ -149,6 +149,49 @@ def rebuild_table_steps(
   ]
   List.append(&2, MigrationStep, base_steps, ddl_list_to_steps(post_indexes))
 
+def rebuild_table_mapped_steps(
+  +old_table_name: String,
+  +new_table_name: String,
+  +temp_name: String,
+  new_table_ddl: Ddl.DdlStmt,
+  +dest_cols: List<&2, String>,
+  +src_cols: List<&2, String>,
+  post_indexes: List<&2, Ddl.DdlStmt>
+) -> List<&2, MigrationStep>:
+  match dest_cols:
+    case Nil{}:
+      base_steps : List<&2, MigrationStep> = [
+        MStepDdl{Ddl.AlterRenameTable{old_table_name, temp_name}},
+        MStepDdl{new_table_ddl},
+        MStepDdl{Ddl.DropTable{False{}, temp_name}}
+      ]
+      List.append(&2, MigrationStep, base_steps, ddl_list_to_steps(post_indexes))
+    case Con{dc, drest}:
+      copy_select : Ast.SelectQuery = Ast.SelectQuery{
+        False{},
+        Some{temp_name},
+        Nil{},
+        sel_copy_cols(src_cols),
+        None{},
+        Nil{},
+        None{},
+        None{}
+      }
+      copy_insert : Ast.Query = Ast.QInsert{
+        new_table_name,
+        Con{dc, drest},
+        Ast.InsSelect{copy_select},
+        Ast.NoConflict{},
+        Nil{}
+      }
+      base_steps : List<&2, MigrationStep> = [
+        MStepDdl{Ddl.AlterRenameTable{old_table_name, temp_name}},
+        MStepDdl{new_table_ddl},
+        MStepQuery{copy_insert},
+        MStepDdl{Ddl.DropTable{False{}, temp_name}}
+      ]
+      List.append(&2, MigrationStep, base_steps, ddl_list_to_steps(post_indexes))
+
 # Cloudflare D1 / Wrangler-compatible migration ledger helpers.
 def d1_migrations_table() -> Ddl.DdlStmt:
   Ddl.CreateTable{
@@ -178,6 +221,77 @@ def list_applied_migrations_query() -> Ast.Query:
       Some{"d1_migrations"},
       Nil{},
       [Ast.SelItem{Ast.ECol{"name"}, None{}}, Ast.SelItem{Ast.ECol{"applied_at"}, None{}}],
+      None{},
+      [Ast.OrderBy{"name", Ast.Asc{}}],
+      None{},
+      None{}
+    }
+  }
+
+# Deterministic 32-bit hex checksum (djb2) for migration drift detection.
+def hash32_go(s: String, h: U32) -> U32:
+  match s:
+    case SNil{}: h
+    case SCon{ch, rest}:
+      hash32_go(rest, (((h * 33 : U32) + Char.to_u32(ch) : U32) : U32))
+
+def hex_pick(lt: Bool, n: U32) -> Char:
+  match lt:
+    case True{}: Char.from_u32((48 + n : U32))
+    case False{}: Char.from_u32((87 + n : U32))
+
+def hex_nibble(+n: U32) -> Char:
+  hex_pick(((n < 10 : U32) : Bool), n)
+
+def u32_hex_go(rem: Nat, +x: U32, acc: String) -> String:
+  match rem:
+    case 0n: acc
+    case 1n+p:
+      u32_hex_go(p, (x / 16 : U32), SCon{hex_nibble((x % 16 : U32)), acc})
+
+def u32_hex8(x: U32) -> String:
+  u32_hex_go(8n, x, "")
+
+def migration_checksum(m: Migration) -> String:
+  u32_hex8(hash32_go(render_migration_sql(m), (5381 : U32)))
+
+def d1_migrations_ledger_table() -> Ddl.DdlStmt:
+  Ddl.CreateTable{
+    True{},
+    "d1_migrations",
+    [
+      Ddl.ColDef{"name", Ddl.TText{}, [Ddl.CPrimaryKey{}, Ddl.CNotNull{}]},
+      Ddl.ColDef{"checksum", Ddl.TText{}, [Ddl.CNotNull{}]},
+      Ddl.ColDef{"applied_at", Ddl.TText{}, [Ddl.CNotNull{}]}
+    ],
+    Nil{},
+    True{}
+  }
+
+def record_migration_checksum_query(+m: Migration, applied_at: String) -> Ast.Query:
+  Ast.QInsert{
+    "d1_migrations",
+    ["name", "checksum", "applied_at"],
+    Ast.InsValues{[
+      Ast.EParam{Ast.VText{filename(m)}},
+      Ast.EParam{Ast.VText{migration_checksum(m)}},
+      Ast.EParam{Ast.VText{applied_at}}
+    ]},
+    Ast.DoNothing{["name"]},
+    Nil{}
+  }
+
+def list_applied_checksums_query() -> Ast.Query:
+  Ast.QSelect{
+    Ast.SelectQuery{
+      False{},
+      Some{"d1_migrations"},
+      Nil{},
+      [
+        Ast.SelItem{Ast.ECol{"name"}, None{}},
+        Ast.SelItem{Ast.ECol{"checksum"}, None{}},
+        Ast.SelItem{Ast.ECol{"applied_at"}, None{}}
+      ],
       None{},
       [Ast.OrderBy{"name", Ast.Asc{}}],
       None{},

@@ -2,7 +2,10 @@ import Base
 import ./compiler/ast.bend as Ast
 import ./compiler/compile.bend as Compile
 import ./compiler/ddl.bend as Ddl
+import ./compiler/diff.bend as Diff
+import ./compiler/emit.bend as Emit
 import ./compiler/migrate.bend as Mig
+import ./compiler/spec.bend as Spec
 
 # Public declarative SQLite / D1 DDL & ordered Migration facade.
 
@@ -115,6 +118,9 @@ def alter_add_column(table: String, col: Ddl.ColDef) -> Ddl.DdlStmt:
 def alter_rename_table(table: String, new_name: String) -> Ddl.DdlStmt:
   Ddl.AlterRenameTable{table, new_name}
 
+def alter_rename_column(table: String, old_col: String, new_col: String) -> Ddl.DdlStmt:
+  Ddl.AlterRenameColumn{table, old_col, new_col}
+
 def drop_table(name: String) -> Ddl.DdlStmt:
   Ddl.DropTable{False{}, name}
 
@@ -161,6 +167,65 @@ def rebuild_table_steps(
 ) -> List<&2, Mig.MigrationStep>:
   Mig.rebuild_table_steps(table_name, temp_name, new_table_ddl, copy_cols, post_indexes)
 
+def rebuild_table_mapped_steps(
+  +old_table_name: String,
+  +new_table_name: String,
+  +temp_name: String,
+  new_table_ddl: Ddl.DdlStmt,
+  +dest_cols: List<&2, String>,
+  +src_cols: List<&2, String>,
+  post_indexes: List<&2, Ddl.DdlStmt>
+) -> List<&2, Mig.MigrationStep>:
+  Mig.rebuild_table_mapped_steps(old_table_name, new_table_name, temp_name, new_table_ddl, dest_cols, src_cols, post_indexes)
+
 def d1_migrations_table() -> Ddl.DdlStmt: Mig.d1_migrations_table()
 def record_migration(m: Mig.Migration, applied_at: String) -> Ast.Query: Mig.record_migration_query(m, applied_at)
 def list_applied_migrations() -> Ast.Query: Mig.list_applied_migrations_query()
+def migration_checksum(m: Mig.Migration) -> String: Mig.migration_checksum(m)
+def d1_migrations_ledger_table() -> Ddl.DdlStmt: Mig.d1_migrations_ledger_table()
+def record_migration_checksum(+m: Mig.Migration, applied_at: String) -> Ast.Query: Mig.record_migration_checksum_query(m, applied_at)
+def list_applied_checksums() -> Ast.Query: Mig.list_applied_checksums_query()
+
+# Declarative Schema-Diff Migration Generator & Emitters
+def rename_table(from_table: String, to_table: String) -> Diff.RenameHint:
+  Diff.RenameTable{from_table, to_table}
+
+def rename_column(table: String, from_col: String, to_col: String) -> Diff.RenameHint:
+  Diff.RenameColumn{table, from_col, to_col}
+
+def diff_schema(
+  prev: Spec.SchemaSpec,
+  next: Spec.SchemaSpec,
+  +hints: List<&2, Diff.RenameHint>,
+  version: String,
+  name: String
+) -> Diff.DiffPlan:
+  Diff.diff_schema(prev, next, hints, version, name)
+
+def diff_migration(
+  prev: Spec.SchemaSpec,
+  next: Spec.SchemaSpec,
+  +hints: List<&2, Diff.RenameHint>,
+  version: String,
+  name: String
+) -> Mig.Migration:
+  Diff.diff_migration(prev, next, hints, version, name)
+
+def diff_plan_migration(p: Diff.DiffPlan) -> Mig.Migration: Diff.plan_migration(p)
+def diff_plan_destructive(p: Diff.DiffPlan) -> List<&2, Diff.DestructiveChange>: Diff.plan_destructive(p)
+def diff_has_destructive(p: Diff.DiffPlan) -> Bool: Diff.has_destructive(p)
+def diff_safe_migration(p: Diff.DiffPlan) -> Maybe<&2, Mig.Migration>: Diff.safe_migration(p)
+def diff_sql_preview(p: Diff.DiffPlan) -> String: Emit.render_diff_sql_preview(p)
+def emit_migration_bend(fn_name: String, m: Mig.Migration) -> String: Emit.emit_migration_bend(fn_name, m)
+def emit_diff_bend(fn_name: String, p: Diff.DiffPlan) -> String: Emit.emit_diff_bend(fn_name, p)
+
+# Live SQLite introspection & PRAGMA helpers
+def introspect_tables_query() -> Ast.Query:
+  Ast.QRaw{"SELECT \"name\", \"sql\" FROM \"sqlite_master\" WHERE \"type\" = 'table' AND \"name\" NOT LIKE 'sqlite_%' ORDER BY \"name\" ASC", Nil{}}
+
+def introspect_indexes_query() -> Ast.Query:
+  Ast.QRaw{"SELECT \"name\", \"tbl_name\", \"sql\" FROM \"sqlite_master\" WHERE \"type\" = 'index' AND \"sql\" IS NOT NULL ORDER BY \"name\" ASC", Nil{}}
+
+def pragma_foreign_keys_off() -> Ast.Query: Ast.QRaw{"PRAGMA foreign_keys = OFF", Nil{}}
+def pragma_foreign_keys_on() -> Ast.Query: Ast.QRaw{"PRAGMA foreign_keys = ON", Nil{}}
+def pragma_foreign_key_check() -> Ast.Query: Ast.QRaw{"PRAGMA foreign_key_check", Nil{}}

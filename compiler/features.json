@@ -10,9 +10,9 @@
     },
     {
       "id": "compiler-typed-schema",
-      "name": "Typed Table and Column schema descriptors",
-      "entryPoint": "Declare Table, TextCol, NatCol, U32Col, and BoolCol descriptors via schema.bend / compiler/schema.bend.",
-      "expectedResult": "Column-type mismatches are rejected at compile time and the same column values drive SELECT, WHERE, INSERT, UPDATE, JOIN, and row decoding.",
+      "name": "Single-source-of-truth SchemaSpec, DDL derivation, typed query handles, and schema differ",
+      "entryPoint": "Declare TableSpec/ColSpec/IndexSpec/SchemaSpec once via schema.bend / compiler/spec.bend; derive both DDL and typed S.Table/S.*Col handles; diff (prev, next, hints) and emit SQL/Bend2 via ddl.bend / compiler/diff.bend / compiler/emit.bend.",
+      "expectedResult": "Table/column names never drift between DDL and queries, column-type mismatches are rejected at compile time, and schema diffs emit ADD COLUMN, index changes, renames, and 4-step SQLite table rebuilds with destructive-change guards.",
       "verification": "compiler/enablement/verification.json#compiler-typed-schema"
     },
     {
@@ -26,7 +26,7 @@
       "id": "compiler-formal-proofs",
       "name": "Machine-checked SQL safety and parameter-count laws",
       "entryPoint": "Check LAWS.bend and PROOF.bend against the pure compiler core.",
-      "expectedResult": "All 40 laws pass with zero TODOs, zero unfilled laws, and zero foreign effects.",
+      "expectedResult": "All 54 laws pass with zero TODOs, zero unfilled laws, and zero foreign effects.",
       "verification": "compiler/enablement/verification.json#compiler-formal-proofs"
     }
   ]

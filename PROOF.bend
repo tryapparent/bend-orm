@@ -2,7 +2,9 @@ import Base
 import ./compiler/ast.bend as Ast
 import ./compiler/compile.bend as Compile
 import ./compiler/ddl.bend as Ddl
+import ./compiler/diff.bend as Diff
 import ./compiler/migrate.bend as Mig
+import ./compiler/spec.bend as Spec
 import ./orm.bend as Orm
 import ./LAWS.bend as Laws
 
@@ -16,6 +18,10 @@ def Laws.create_table_strict_sql(): {==}
 def Laws.create_partial_index_sql(): {==}
 def Laws.migration_filename_format(): {==}
 def Laws.nullif_and_upsert_sql(): {==}
+def Laws.diff_empty_schema_empty(hints, ver, name): {==}
+def Laws.diff_same_schema_empty(): {==}
+def Laws.diff_drop_flagged_destructive(): {==}
+def Laws.diff_rename_hint_safe(): {==}
 
 def Laws.push_preserves_wf(st, v, h):
   match st:
@@ -143,64 +149,26 @@ def Laws.expr_preserves_wf(e, st, h):
         Laws.expr_preserves_wf(inner, st, h),
         lhs => st1 => h1 => h1)
     case Ast.ECoalesce{a, b}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(a, st),
-        sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 =>
-          Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2}),
-        Laws.expr_preserves_wf(a, st, h),
-        sa => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(b, st1),
-            sb => st2 => Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2},
-            Laws.expr_preserves_wf(b, st1, h1),
-            sb => st2 => h2 => h2))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(a, st), sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2}), Laws.expr_preserves_wf(a, st, h), sa => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2}, Laws.expr_preserves_wf(b, st1, h1), sb => st2 => h2 => h2))
     case Ast.ENullIf{a, b}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(a, st),
-        sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 =>
-          Compile.Out{"NULLIF(" ++ sa ++ ", " ++ sb ++ ")", st2}),
-        Laws.expr_preserves_wf(a, st, h),
-        sa => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(b, st1),
-            sb => st2 => Compile.Out{"NULLIF(" ++ sa ++ ", " ++ sb ++ ")", st2},
-            Laws.expr_preserves_wf(b, st1, h1),
-            sb => st2 => h2 => h2))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(a, st), sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"NULLIF(" ++ sa ++ ", " ++ sb ++ ")", st2}), Laws.expr_preserves_wf(a, st, h), sa => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"NULLIF(" ++ sa ++ ", " ++ sb ++ ")", st2}, Laws.expr_preserves_wf(b, st1, h1), sb => st2 => h2 => h2))
     case Ast.EMax{a, b}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(a, st),
-        sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 =>
-          Compile.Out{"MAX(" ++ sa ++ ", " ++ sb ++ ")", st2}),
-        Laws.expr_preserves_wf(a, st, h),
-        sa => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(b, st1),
-            sb => st2 => Compile.Out{"MAX(" ++ sa ++ ", " ++ sb ++ ")", st2},
-            Laws.expr_preserves_wf(b, st1, h1),
-            sb => st2 => h2 => h2))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(a, st), sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"MAX(" ++ sa ++ ", " ++ sb ++ ")", st2}), Laws.expr_preserves_wf(a, st, h), sa => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"MAX(" ++ sa ++ ", " ++ sb ++ ")", st2}, Laws.expr_preserves_wf(b, st1, h1), sb => st2 => h2 => h2))
     case Ast.EMin{a, b}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(a, st),
-        sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 =>
-          Compile.Out{"MIN(" ++ sa ++ ", " ++ sb ++ ")", st2}),
-        Laws.expr_preserves_wf(a, st, h),
-        sa => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(b, st1),
-            sb => st2 => Compile.Out{"MIN(" ++ sa ++ ", " ++ sb ++ ")", st2},
-            Laws.expr_preserves_wf(b, st1, h1),
-            sb => st2 => h2 => h2))
-    case Ast.ESum{inner}:
-      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "SUM(", ")", Laws.expr_preserves_wf(inner, st, h))
-    case Ast.ECount{inner}:
-      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "COUNT(", ")", Laws.expr_preserves_wf(inner, st, h))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(a, st), sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"MIN(" ++ sa ++ ", " ++ sb ++ ")", st2}), Laws.expr_preserves_wf(a, st, h), sa => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"MIN(" ++ sa ++ ", " ++ sb ++ ")", st2}, Laws.expr_preserves_wf(b, st1, h1), sb => st2 => h2 => h2))
+    case Ast.ESum{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "SUM(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EAvg{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "AVG(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.ECount{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "COUNT(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.ECountDistinct{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "COUNT(DISTINCT ", ")", Laws.expr_preserves_wf(inner, st, h))
     case Ast.ECountAll{}: h
-    case Ast.ELength{inner}:
-      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "length(", ")", Laws.expr_preserves_wf(inner, st, h))
-    case Ast.EJsonValid{inner}:
-      Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "json_valid(", ")", Laws.expr_preserves_wf(inner, st, h))
-    case Ast.EJsonExtract{doc, path}:
-      Laws.out_wrap_preserves_wf(Compile.compile_expr(doc, st), "json_extract(", ", " ++ Compile.quote_lit(path) ++ ")", Laws.expr_preserves_wf(doc, st, h))
+    case Ast.ELength{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "length(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.ELower{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "lower(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EUpper{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "upper(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.ECase{cond, then_e, else_e}:
+      Laws.out_bind_preserves_wf(Compile.compile_expr(cond, st), sc => st1 => Compile.out_bind(Compile.compile_expr(then_e, st1), st_sql => st2 => Compile.out_bind(Compile.compile_expr(else_e, st2), se => st3 => Compile.Out{"(CASE WHEN " ++ sc ++ " THEN " ++ st_sql ++ " ELSE " ++ se ++ " END)", st3})), Laws.expr_preserves_wf(cond, st, h), sc => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(then_e, st1), st_sql => st2 => Compile.out_bind(Compile.compile_expr(else_e, st2), se => st3 => Compile.Out{"(CASE WHEN " ++ sc ++ " THEN " ++ st_sql ++ " ELSE " ++ se ++ " END)", st3}), Laws.expr_preserves_wf(then_e, st1, h1), st_sql => st2 => h2 => Laws.out_bind_preserves_wf(Compile.compile_expr(else_e, st2), se => st3 => Compile.Out{"(CASE WHEN " ++ sc ++ " THEN " ++ st_sql ++ " ELSE " ++ se ++ " END)", st3}, Laws.expr_preserves_wf(else_e, st2, h2), se => st3 => h3 => h3)))
+    case Ast.ECast{inner, ct}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "CAST(", " AS " ++ Compile.render_cast_type(ct) ++ ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EJsonValid{inner}: Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "json_valid(", ")", Laws.expr_preserves_wf(inner, st, h))
+    case Ast.EJsonExtract{doc, path}: Laws.out_wrap_preserves_wf(Compile.compile_expr(doc, st), "json_extract(", ", " ++ Compile.quote_lit(path) ++ ")", Laws.expr_preserves_wf(doc, st, h))
 
 def Laws.maybe_expr_preserves_wf(pre, m, st, h):
   match m:
@@ -224,23 +192,21 @@ def Laws.exprs_preserves_wf(xs, st, h):
             Laws.exprs_preserves_wf(rest, st1, h1),
             tail => st2 => h2 => h2))
 
+def Laws.expr_rows_preserves_wf(rows, st, h):
+  match rows:
+    case Nil{}: h
+    case Con{row, rest}:
+      Laws.out_bind_preserves_wf(Compile.compile_exprs(row, st), s => st1 => Compile.out_bind(Compile.compile_expr_rows(rest, st1), tail => st2 => Compile.Out{Compile.join_pair("(" ++ s ++ ")", ", ", tail), st2}), Laws.exprs_preserves_wf(row, st, h), s => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr_rows(rest, st1), tail => st2 => Compile.Out{Compile.join_pair("(" ++ s ++ ")", ", ", tail), st2}, Laws.expr_rows_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
+
 def Laws.joins_preserves_wf(js, st, h):
   match js:
     case Nil{}: h
     case Con{j, rest}:
       match j:
         case Ast.Join{kind, table, on}:
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(on, st),
-            on_sql => st1 => Compile.out_bind(Compile.compile_joins(rest, st1), tail => st2 =>
-              Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}),
-            Laws.expr_preserves_wf(on, st, h),
-            on_sql => st1 => h1 =>
-              Laws.out_bind_preserves_wf(
-                Compile.compile_joins(rest, st1),
-                tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2},
-                Laws.joins_preserves_wf(rest, st1, h1),
-                tail => st2 => h2 => h2))
+          Laws.out_bind_preserves_wf(Compile.compile_expr(on, st), on_sql => st1 => Compile.out_bind(Compile.compile_joins(rest, st1), tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}), Laws.expr_preserves_wf(on, st, h), on_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_joins(rest, st1), tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " ON " ++ on_sql ++ tail, st2}, Laws.joins_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
+        case Ast.JoinAlias{kind, table, alias, on}:
+          Laws.out_bind_preserves_wf(Compile.compile_expr(on, st), on_sql => st1 => Compile.out_bind(Compile.compile_joins(rest, st1), tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " AS " ++ Compile.quote_ident(alias) ++ " ON " ++ on_sql ++ tail, st2}), Laws.expr_preserves_wf(on, st, h), on_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_joins(rest, st1), tail => st2 => Compile.Out{Compile.render_join_kind(kind) ++ Compile.quote_ident(table) ++ " AS " ++ Compile.quote_ident(alias) ++ " ON " ++ on_sql ++ tail, st2}, Laws.joins_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
 
 def Laws.select_items_preserves_wf(xs, st, h):
   match xs:
@@ -326,11 +292,11 @@ def Laws.pred_preserves_wf(p, st, h):
             Laws.expr_preserves_wf(rhs, st1, h1),
             rhs_sql => st2 => h2 => h2))
     case Ast.PTupleEq{cols, sub}:
-      Laws.out_wrap_preserves_wf(
-        Compile.compile_subquery(sub, st),
-        "((" ++ Compile.join_idents(cols) ++ ") = (",
-        "))",
-        Laws.subquery_preserves_wf(sub, st, h))
+      Laws.out_wrap_preserves_wf(Compile.compile_subquery(sub, st), "((" ++ Compile.join_idents(cols) ++ ") = (", "))", Laws.subquery_preserves_wf(sub, st, h))
+    case Ast.PExists{sub}:
+      Laws.out_wrap_preserves_wf(Compile.compile_subquery(sub, st), "EXISTS (", ")", Laws.subquery_preserves_wf(sub, st, h))
+    case Ast.PNotExists{sub}:
+      Laws.out_wrap_preserves_wf(Compile.compile_subquery(sub, st), "NOT EXISTS (", ")", Laws.subquery_preserves_wf(sub, st, h))
 
 def Laws.maybe_pred_preserves_wf(pre, mp, st, h):
   match mp:
@@ -341,46 +307,12 @@ def Laws.maybe_pred_preserves_wf(pre, mp, st, h):
 def Laws.select_preserves_wf(sq, st, h):
   match sq:
     case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_select_items(items, st),
-        item_sql => st1 =>
-          Compile.out_bind(Compile.compile_joins(joins, st1), join_sql => st2 =>
-            Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
-              Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
-                Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
-                  Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})))),
-        Laws.select_items_preserves_wf(items, st, h),
-        item_sql => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_joins(joins, st1),
-            join_sql => st2 =>
-              Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 =>
-                Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
-                  Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
-                    Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}))),
-            Laws.joins_preserves_wf(joins, st1, h1),
-            join_sql => st2 => h2 =>
-              Laws.out_bind_preserves_wf(
-                Compile.compile_maybe_pred(" WHERE ", filter, st2),
-                where_sql => st3 =>
-                  Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 =>
-                    Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
-                      Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})),
-                Laws.maybe_pred_preserves_wf(" WHERE ", filter, st2, h2),
-                where_sql => st3 => h3 =>
-                  Laws.out_bind_preserves_wf(
-                    Compile.compile_maybe_expr(" LIMIT ", limit, st3),
-                    limit_sql => st4 =>
-                      Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 =>
-                        Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}),
-                    Laws.maybe_expr_preserves_wf(" LIMIT ", limit, st3, h3),
-                    limit_sql => st4 => h4 =>
-                      Laws.out_bind_preserves_wf(
-                        Compile.compile_maybe_expr(" OFFSET ", offset, st4),
-                        offset_sql => st5 =>
-                          Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5},
-                        Laws.maybe_expr_preserves_wf(" OFFSET ", offset, st4, h4),
-                        offset_sql => st5 => h5 => h5)))))
+      Laws.out_bind_preserves_wf(Compile.compile_select_items(items, st), item_sql => st1 => Compile.out_bind(Compile.compile_joins(joins, st1), join_sql => st2 => Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})))), Laws.select_items_preserves_wf(items, st, h), item_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_joins(joins, st1), join_sql => st2 => Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}))), Laws.joins_preserves_wf(joins, st1, h1), join_sql => st2 => h2 => Laws.out_bind_preserves_wf(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5})), Laws.maybe_pred_preserves_wf(" WHERE ", filter, st2, h2), where_sql => st3 => h3 => Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" LIMIT ", limit, st3), limit_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}), Laws.maybe_expr_preserves_wf(" LIMIT ", limit, st3, h3), limit_sql => st4 => h4 => Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" OFFSET ", offset, st4), offset_sql => st5 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_clause(from) ++ join_sql ++ where_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st5}, Laws.maybe_expr_preserves_wf(" OFFSET ", offset, st4, h4), offset_sql => st5 => h5 => h5)))))
+
+def Laws.select_ex_preserves_wf(sq, fa, gb, hv, st, h):
+  match sq:
+    case Ast.SelectQuery{distinct, from, joins, items, filter, order_by, limit, offset}:
+      Laws.out_bind_preserves_wf(Compile.compile_select_items(items, st), item_sql => st1 => Compile.out_bind(Compile.compile_joins(joins, st1), join_sql => st2 => Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_pred(" HAVING ", hv, st3), having_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6}))))), Laws.select_items_preserves_wf(items, st, h), item_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_joins(joins, st1), join_sql => st2 => Compile.out_bind(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_pred(" HAVING ", hv, st3), having_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6})))), Laws.joins_preserves_wf(joins, st1, h1), join_sql => st2 => h2 => Laws.out_bind_preserves_wf(Compile.compile_maybe_pred(" WHERE ", filter, st2), where_sql => st3 => Compile.out_bind(Compile.compile_maybe_pred(" HAVING ", hv, st3), having_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6}))), Laws.maybe_pred_preserves_wf(" WHERE ", filter, st2, h2), where_sql => st3 => h3 => Laws.out_bind_preserves_wf(Compile.compile_maybe_pred(" HAVING ", hv, st3), having_sql => st4 => Compile.out_bind(Compile.compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6})), Laws.maybe_pred_preserves_wf(" HAVING ", hv, st3, h3), having_sql => st4 => h4 => Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" LIMIT ", limit, st4), limit_sql => st5 => Compile.out_bind(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6}), Laws.maybe_expr_preserves_wf(" LIMIT ", limit, st4, h4), limit_sql => st5 => h5 => Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" OFFSET ", offset, st5), offset_sql => st6 => Compile.Out{"SELECT " ++ Compile.render_distinct(distinct) ++ item_sql ++ Compile.render_from_alias(from, fa) ++ join_sql ++ where_sql ++ Compile.render_group_clause(gb) ++ having_sql ++ Compile.render_order_clause(order_by) ++ limit_sql ++ offset_sql, st6}, Laws.maybe_expr_preserves_wf(" OFFSET ", offset, st5, h5), offset_sql => st6 => h6 => h6))))))
 
 def Laws.assigns_preserves_wf(xs, st, h):
   match xs:
@@ -402,26 +334,25 @@ def Laws.assigns_preserves_wf(xs, st, h):
 
 def Laws.insert_source_preserves_wf(src, st, h):
   match src:
-    case Ast.InsValues{exprs}:
-      Laws.out_wrap_preserves_wf(Compile.compile_exprs(exprs, st), "VALUES (", ")", Laws.exprs_preserves_wf(exprs, st, h))
-    case Ast.InsSelect{sub}:
-      Laws.select_preserves_wf(sub, st, h)
+    case Ast.InsValues{exprs}: Laws.out_wrap_preserves_wf(Compile.compile_exprs(exprs, st), "VALUES (", ")", Laws.exprs_preserves_wf(exprs, st, h))
+    case Ast.InsMultiValues{rows}: Laws.out_wrap_preserves_wf(Compile.compile_expr_rows(rows, st), "VALUES ", "", Laws.expr_rows_preserves_wf(rows, st, h))
+    case Ast.InsSelect{sub}: Laws.select_preserves_wf(sub, st, h)
 
 def Laws.conflict_preserves_wf(c, st, h):
   match c:
     case Ast.NoConflict{}: h
     case Ast.DoNothing{_}: h
     case Ast.DoUpdate{target, sets}:
-      Laws.out_wrap_preserves_wf(
-        Compile.compile_assigns(sets, st),
-        " ON CONFLICT" ++ Compile.render_conflict_target(target) ++ " DO UPDATE SET ",
-        "",
-        Laws.assigns_preserves_wf(sets, st, h))
+      Laws.out_wrap_preserves_wf(Compile.compile_assigns(sets, st), " ON CONFLICT" ++ Compile.render_conflict_target(target) ++ " DO UPDATE SET ", "", Laws.assigns_preserves_wf(sets, st, h))
+    case Ast.DoUpdateWhere{target, target_where, sets}:
+      Laws.out_bind_preserves_wf(Compile.compile_expr(target_where, st), w_sql => st1 => Compile.out_bind(Compile.compile_assigns(sets, st1), s_sql => st2 => Compile.Out{" ON CONFLICT" ++ Compile.render_conflict_target(target) ++ " WHERE " ++ w_sql ++ " DO UPDATE SET " ++ s_sql, st2}), Laws.expr_preserves_wf(target_where, st, h), w_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_assigns(sets, st1), s_sql => st2 => Compile.Out{" ON CONFLICT" ++ Compile.render_conflict_target(target) ++ " WHERE " ++ w_sql ++ " DO UPDATE SET " ++ s_sql, st2}, Laws.assigns_preserves_wf(sets, st1, h1), s_sql => st2 => h2 => h2))
 
 def Laws.query_preserves_wf(q, st, h):
   match q:
-    case Ast.QSelect{sq}:
-      Laws.select_preserves_wf(sq, st, h)
+    case Ast.QSelect{sq}: Laws.select_preserves_wf(sq, st, h)
+    case Ast.QSelectEx{sq, fa, gb, hv}: Laws.select_ex_preserves_wf(sq, fa, gb, hv, st, h)
+    case Ast.QUnion{all, left, right}:
+      Laws.out_bind_preserves_wf(Compile.compile_query_st(left, st), ls => st1 => Compile.out_bind(Compile.compile_query_st(right, st1), rs => st2 => Compile.Out{ls ++ Compile.render_union_kw(all) ++ rs, st2}), Laws.query_preserves_wf(left, st, h), ls => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_query_st(right, st1), rs => st2 => Compile.Out{ls ++ Compile.render_union_kw(all) ++ rs, st2}, Laws.query_preserves_wf(right, st1, h1), rs => st2 => h2 => h2))
     case Ast.QInsert{table, cols, source, conflict, returning}:
       head : String = "INSERT INTO " ++ Compile.quote_ident(table) ++ " (" ++ Compile.join_idents(cols) ++ ") "
       Laws.out_bind_preserves_wf(
@@ -555,6 +486,7 @@ def Laws.ddl_preserves_wf(d, st, h):
         col_sql => st1 => Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1},
         Laws.col_def_preserves_wf(col, st, h), col_sql => st1 => h1 => h1)
     case Ddl.AlterRenameTable{_, _}: h
+    case Ddl.AlterRenameColumn{_, _, _}: h
     case Ddl.DropTable{_, _}: h
     case Ddl.DropIndex{_, _}: h
 
@@ -571,3 +503,35 @@ def Laws.compile_steps_length(xs):
         List.length(&2, Ast.SqlStmt, Mig.compile_steps(rest)),
         List.length(&2, Mig.MigrationStep, rest),
         Laws.compile_steps_length(rest))
+
+def Laws.text_handle_matches_ddl(ts, c):
+  match c:
+    case Spec.ColSpec{_, _, _}: {==}
+
+def Laws.nat_handle_matches_ddl(ts, c):
+  match c:
+    case Spec.ColSpec{_, _, _}: {==}
+
+def Laws.u32_handle_matches_ddl(ts, c):
+  match c:
+    case Spec.ColSpec{_, _, _}: {==}
+
+def Laws.bool_handle_matches_ddl(ts, c):
+  match c:
+    case Spec.ColSpec{_, _, _}: {==}
+
+def Laws.table_handle_matches_spec(ts):
+  match ts:
+    case Spec.TableSpec{_, _, _, _, _}: {==}
+
+def Laws.steps_preserve_wf(xs, st, h):
+  match xs:
+    case Nil{}: h
+    case Con{s, rest}:
+      Laws.steps_preserve_wf(rest, Compile.out_st(Mig.compile_step_st(s, st)), Laws.migration_step_preserves_wf(s, st, h))
+
+def Laws.schema_migration_preserves_wf(s, ine, ver, name):
+  Laws.steps_preserve_wf(Mig.migration_steps(Spec.schema_to_migration(ver, name, ine, s)), Compile.st_init(), Laws.init_wf())
+
+def Laws.diff_migration_preserves_wf(prev, next, hints, ver, name):
+  Laws.steps_preserve_wf(Mig.migration_steps(Diff.diff_migration(prev, next, hints, ver, name)), Compile.st_init(), Laws.init_wf())
