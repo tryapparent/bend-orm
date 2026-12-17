@@ -14,45 +14,83 @@ Organized around flat **Value Stream-Aligned** modules (Team Topologies), each w
 | `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`, `Result`-based `req_*`/`opt_*`), authenticated HTTP client (`D1Config`, Bearer auth, SQLite error classification, batch chunking), and checksum-verified `apply_pending_migrations_cfg` runner |
 | `platform/` | — | Node >= 22.18, `clang` | Pinned Bend2 2.0.41 toolchain, static fork-join parallelism enforcer (`task_node`), live SQLite integration suite, and Bend2-authored Git hooks (`.githooks/pre-commit`, `.githooks/pre-push`) |
 
-## Quick Example
+## Quickstart & Agent Recipes (`apparent-bend-orm@0.2.1.0`)
+
+### 1. Single-Source-of-Truth Schema → DDL + Typed Query Handles
+Define each table and column **once** in `Schema.table_spec`, then derive both SQLite `STRICT` DDL and typed query handles (`TextCol`, `NatCol`, `IntCol`, `U32Col`, `BoolCol`, and nullable `Null*Col`):
 
 ```bend
 import Base
-import apparent-bend-orm@0.0.1.0/src/ast.bend as Ast
-import apparent-bend-orm@0.0.1.0/orm.bend as Orm
-import apparent-bend-orm@0.0.1.0/d1.bend as D1
-import apparent-bend-orm@0.0.1.0/decode.bend as Decode
+import apparent-bend-orm@0.2.1.0/compiler/ast.bend as Ast
+import apparent-bend-orm@0.2.1.0/compiler/spec.bend as SpecT
+import apparent-bend-orm@0.2.1.0/orm.bend as Orm
+import apparent-bend-orm@0.2.1.0/ddl.bend as Ddl
+import apparent-bend-orm@0.2.1.0/schema.bend as Schema
+import apparent-bend-orm@0.2.1.0/batch.bend as Batch
+import apparent-bend-orm@0.2.1.0/decode.bend as Decode
+import apparent-bend-orm@0.2.1.0/d1.bend as D1
 
-def upsert_span(span_id: String, repo_id: String, workflow: String, attempt: Nat, ingested_ms: Nat) -> Ast.Query:
-  Orm.on_conflict_do_nothing(
-    Orm.insert("agent_spans", [
-      Orm.field_text("span_id", span_id),
-      Orm.field_text("repository_id", repo_id),
-      Orm.field_text("workflow_or_tool", workflow),
-      Orm.field_nat("attempt", attempt),
-      Orm.field_nat("ingested_ms", ingested_ms)
-    ]),
-    ["span_id"]
-  )
+def col_id() -> SpecT.ColSpec: Schema.text_col_spec("account_id", [Ddl.primary_key(), Ddl.not_null()])
+def col_email() -> SpecT.ColSpec: Schema.text_col_spec("email", [Ddl.not_null(), Ddl.unique()])
+def col_note() -> SpecT.ColSpec: Schema.text_col_spec("note", [Ddl.default_null()])
 
-def list_spans(repo_id: String, limit: Nat) -> Ast.Query:
-  Orm.with_limit_nat(
-    Orm.with_order(
-      Orm.with_where(
-        Orm.select("agent_spans", ["span_id", "workflow_or_tool", "attempt"]),
-        Orm.col_eq_text("repository_id", repo_id)
-      ),
-      [Orm.desc("ingested_ms")]
-    ),
-    limit
-  )
-
-def run(repo_id: String) -> IO(Result<&2, &2, String, Decode.BatchResponse>):
-  D1.exec_batch_env("D1_BATCH_URL", "http://d1.internal/batch", [
-    upsert_span("sp-1", repo_id, "ci.yml", 1n, 1700000000n),
-    list_spans(repo_id, 20n)
+def accounts_table() -> SpecT.TableSpec:
+  Schema.table_spec("accounts", [col_id(), col_email(), col_note()], Nil{}, [
+    Schema.index_spec("idx_accounts_email", ["email"])
   ])
+
+# Derive DDL & typed query handles from the exact same TableSpec:
+def init_sql() -> String:
+  Schema.render_schema_spec_sql(True{}, Schema.schema_spec([accounts_table()]))
+
+def upsert_account(id: String, email: String, note: Maybe<&2, String>) -> Ast.Query:
+  +t : SpecT.TableSpec = accounts_table()
+  Schema.upsert_pk(
+    Schema.table_from_spec(t),
+    [
+      Schema.t_field(Schema.text_col_from_spec(t, col_id()), id),
+      Schema.t_field(Schema.text_col_from_spec(t, col_email()), email),
+      Schema.nt_field(Schema.null_text_col_from_spec(t, col_note()), note)
+    ],
+    [Schema.t_set_excluded(Schema.text_col_from_spec(t, col_email()))]
+  )
 ```
+
+### 2. Declarative Schema Diffing, Destructive Guards & Migration CLI
+Diff `(v1, v2)` with explicit rename hints (`Ddl.rename_table`, `Ddl.rename_column`). `Ddl.diff_schema` automatically sorts tables topologically by `REFERENCES`, emits `ADD COLUMN` / `RENAME COLUMN` / index diffs or 4-step `CHECK`-widening table rebuilds, and flags any unguarded drops:
+
+```bend
+def plan_v2_json() -> String:
+  plan = Ddl.diff_schema(schema_v1(), schema_v2(), [Ddl.rename_column("accounts", "plan_tier", "tier")], "0002", "v1_to_v2")
+  Batch.encode_diff_plan_json("m0002_v1_to_v2", plan)
+```
+
+Use the built-in zero-dependency CLI to inspect, dry-run against live SQLite (`PRAGMA foreign_key_check` + fresh-`v2` parity), and write Wrangler `d1_migrations/*.sql` files (exits with code `2` on unguarded destructive changes):
+
+```bash
+node platform/enablement/bend/cli.mjs diff my_schema.bend --fn plan_v2_json --format sql
+node platform/enablement/bend/cli.mjs dry-run my_schema.bend --v1 v1_sql --diff plan_v2_json --v2 v2_sql
+node platform/enablement/bend/cli.mjs write-sql my_schema.bend --fn plan_v2_json --out d1_migrations/
+```
+
+### 3. Checksum-Verified Migration Runner, Auth & `Result` Decoding
+```bend
+# Apply only pending migrations with FNV/djb2 checksum drift detection:
+def migrate_prod(url: String, token: String, ts: String):
+  D1.apply_pending_migrations_cfg(D1.config_bearer(url, token), [m0001(), m0002()], ts)
+
+# Result-returning row decoding with column-level error diagnostics:
+# Decode.req_text(row, c_email) -> Done{String} | Fail{"decode:email:expected_TEXT_got_NULL"}
+# Decode.opt_text(row, c_note)  -> Done{Maybe<String>}
+# Decode.req_int(row, c_delta)  -> Done{SignedInt}
+# D1.classify_sql_error(err)    -> ErrUnique | ErrForeignKey | ErrCheck | ErrNotNull | ErrBusy | ErrOther
+```
+
+### Agent Cheat Sheet (Bend2 Rules for Zero-Retry Codegen)
+- **Top-down definition order**: define helper `def`s *before* callers (no forward references or mutual recursion; pass a continuation if needed).
+- **No `match` on computed expressions**: `match` only scrutinizes a parameter or matched field — extract a small helper `def` for branching on `Bool` / `Maybe` / `Result`.
+- **Affine reuse**: prefix `Data` parameters/bindings with `+` (e.g. `+t : SpecT.TableSpec`) when referenced more than once.
+- **Native fork-join parallelism**: use `Par.par_batch` (closed `~leaf`) or `Par.par_batch_ctx` (runtime context) instead of linear list loops for batch work.
 
 ## Formal Guarantees (`LAWS.bend` & `PROOF.bend`)
 

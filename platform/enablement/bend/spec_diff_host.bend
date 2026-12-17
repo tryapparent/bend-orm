@@ -139,6 +139,12 @@ def diff_v1_to_v2_sql() -> String:
 def diff_v1_to_v2_bend() -> String:
   Ddl.emit_diff_bend("m0002_v1_to_v2", diff_v1_to_v2_plan())
 
+def diff_v1_to_v2_plan_json() -> String:
+  Batch.encode_diff_plan_json("m0002_v1_to_v2", diff_v1_to_v2_plan())
+
+def diff_unguarded_plan_json() -> String:
+  Batch.encode_diff_plan_json("m0002_v1_to_v2_unguarded", diff_v1_to_v2_unguarded_plan())
+
 def diff_v1_to_v2_is_safe() -> Bool:
   Bool.not(Ddl.diff_has_destructive(diff_v1_to_v2_plan()))
 

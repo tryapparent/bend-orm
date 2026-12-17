@@ -136,10 +136,19 @@ export async function runSpecAndDiffVerification(loadBendPolicy) {
   assert.ok(topoDropSql.indexOf('DROP TABLE IF EXISTS "audit_log"') < topoDropSql.indexOf('DROP TABLE IF EXISTS "accounts"'));
   assert.ok(topoDropSql.indexOf('DROP TABLE IF EXISTS "runs"') < topoDropSql.indexOf('DROP TABLE IF EXISTS "accounts"'));
 
-  // Deterministic 8-char hex migration checksum
+  // Deterministic 8-char hex migration checksum & structured DiffPlan JSON
   const csum = host.m0002_checksum();
   assert.match(csum, /^[0-9a-f]{8}$/);
   assert.equal(csum, host.m0002_checksum());
+  const planJson = JSON.parse(host.diff_v1_to_v2_plan_json());
+  assert.equal(planJson.filename, "0002_v1_to_v2.sql");
+  assert.equal(planJson.checksum, csum);
+  assert.equal(planJson.safe, true);
+  assert.deepEqual(planJson.destructive, []);
+  assert.equal(planJson.statements.length, 12);
+  const unguardedJson = JSON.parse(host.diff_unguarded_plan_json());
+  assert.equal(unguardedJson.safe, false);
+  assert.deepEqual(unguardedJson.destructive, [{ kind: "drop_column", table: "accounts", column: "plan_tier" }]);
 
   // Result-based Decode + signed Int verification
   const probeResp = JSON.stringify({ ok: true, results: [{ results: [{ delta: -42, note: null, label: "not-a-nat" }] }] });
