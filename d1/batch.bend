@@ -5,6 +5,7 @@ import ../compiler/ast.bend as Ast
 import ../compiler/compile.bend as Compile
 import ../compiler/ddl.bend as Ddl
 import ../compiler/migrate.bend as Mig
+import ../compiler/parallel.bend as Par
 
 def val_to_json(val: Ast.Val) -> Json.Val:
   match val:
@@ -48,8 +49,22 @@ def encode_prepared_query(q: Ast.Query) -> String:
 def encode_prepared_ddl(d: Ddl.DdlStmt) -> String:
   encode_prepared_stmt(Ddl.compile_ddl(d))
 
+def encode_stmt_items(stmts: List<&2, Ast.SqlStmt>) -> String:
+  match stmts:
+    case Nil{}: ""
+    case Con{s, rest}:
+      Compile.join_pair(encode_prepared_stmt(s), ",", encode_stmt_items(rest))
+
 def encode_stmts(stmts: List<&2, Ast.SqlStmt>) -> String:
-  Bytes.to_string(Json.encode.bytes(batch_val(stmts)))
+  body : String = Par.par_batch(
+    ~Ast.SqlStmt,
+    ~String,
+    ~xs => encode_stmt_items(xs),
+    ~a => b => Compile.join_pair(a, ",", b),
+    4n,
+    stmts
+  )
+  "{\"statements\":[" ++ body ++ "]}"
 
 def encode_stmt(stmt: Ast.SqlStmt) -> String:
   encode_stmts([stmt])
@@ -68,10 +83,10 @@ def encode_migration_batch(m: Mig.Migration) -> String:
   encode_stmts(Mig.par_compile_migration(m))
 
 def encode_migrations_batch(ms: List<&2, Mig.Migration>) -> String:
-  encode_stmts(Mig.compile_migrations(ms))
+  encode_stmts(Mig.par_compile_migrations(ms))
 
 def migration_to_json(+m: Mig.Migration) -> Json.Val:
-  stmts : List<&2, Ast.SqlStmt> = Mig.compile_migration(m)
+  stmts : List<&2, Ast.SqlStmt> = Mig.par_compile_migration(m)
   Json.Obj{
     Con{(Json.utf8("version"), Json.Str{Json.utf8(Mig.migration_version(m))}),
       Con{(Json.utf8("name"), Json.Str{Json.utf8(Mig.migration_name(m))}),
@@ -80,10 +95,22 @@ def migration_to_json(+m: Mig.Migration) -> Json.Val:
             Con{(Json.utf8("statements"), Json.Arr{stmts_to_json(stmts)}), Nil{}}}}}}
   }
 
-def migrations_to_json(ms: List<&2, Mig.Migration>) -> List<&1, Json.Val>:
+def encode_one_migration_manifest(+m: Mig.Migration) -> String:
+  Bytes.to_string(Json.encode.bytes(migration_to_json(m)))
+
+def encode_manifest_items(ms: List<&2, Mig.Migration>) -> String:
   match ms:
-    case Nil{}: Nil{}
-    case Con{m, rest}: Con{migration_to_json(m), migrations_to_json(rest)}
+    case Nil{}: ""
+    case Con{m, rest}:
+      Compile.join_pair(encode_one_migration_manifest(m), ",", encode_manifest_items(rest))
 
 def encode_migration_manifest(ms: List<&2, Mig.Migration>) -> String:
-  Bytes.to_string(Json.encode.bytes(Json.Arr{migrations_to_json(ms)}))
+  body : String = Par.par_batch(
+    ~Mig.Migration,
+    ~String,
+    ~xs => encode_manifest_items(xs),
+    ~a => b => Compile.join_pair(a, ",", b),
+    2n,
+    ms
+  )
+  "[" ++ body ++ "]"

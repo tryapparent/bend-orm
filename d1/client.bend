@@ -200,11 +200,11 @@ def exec_batch_chunked(+cfg: D1Config, +max_stmts: Nat, +qs: List<&2, Ast.Query>
   exec_batch_chunked_go(List.length(&2, Ast.Query, qs), cfg, max_stmts, qs, Nil{})
 
 # Checksum-verified ordered migration runner
+def row_to_applied(+r: Decode.Row) -> AppliedEntry:
+  AppliedEntry{Decode.row_text_or(r, "name", ""), Decode.row_text_or(r, "checksum", "")}
+
 def rows_to_applied(rows: List<&2, Decode.Row>) -> List<&2, AppliedEntry>:
-  match rows:
-    case Nil{}: Nil{}
-    case Con{+r, rest}:
-      Con{AppliedEntry{Decode.row_text_or(r, "name", ""), Decode.row_text_or(r, "checksum", "")}, rows_to_applied(rest)}
+  Decode.par_map_rows(~AppliedEntry, ~r => row_to_applied(r), rows)
 
 def pick_checksum(eq: Bool, csum: String, fallback: Maybe<&2, String>) -> Maybe<&2, String>:
   match eq:
@@ -248,7 +248,7 @@ def run_one_migration(
     case None{}:
       +fname : String = Mig.filename(m)
       steps_with_rec : List<&2, Mig.MigrationStep> = List.append(&2, Mig.MigrationStep, Mig.migration_steps(m), [Mig.MStepQuery{Mig.record_migration_checksum_query(m, applied_at)}])
-      payload : String = Batch.encode_stmts(Mig.compile_steps(steps_with_rec))
+      payload : String = Batch.encode_stmts(Mig.par_compile_steps(steps_with_rec))
       do IO<Result<&2, &2, String, MigrateReport>>:
         r : Result<&2, &2, String, Decode.BatchResponse> <- exec_payload_cfg(cfg, payload)
         after_apply_one(fname, r, next_app => cont(next_app, skipped_acc), applied_acc)
@@ -291,7 +291,7 @@ def apply_pending_migrations_cfg(+cfg: D1Config, ms: List<&2, Mig.Migration>, +a
     Mig.MStepQuery{Mig.list_applied_checksums_query()}
   ]
   do IO<Result<&2, &2, String, MigrateReport>>:
-    r : Result<&2, &2, String, Decode.BatchResponse> <- exec_payload_cfg(cfg, Batch.encode_stmts(Mig.compile_steps(init_steps)))
+    r : Result<&2, &2, String, Decode.BatchResponse> <- exec_payload_cfg(cfg, Batch.encode_stmts(Mig.par_compile_steps(init_steps)))
     after_ledger_init(cfg, ms, applied_at, r)
 
 def apply_pending_migrations_at(url: String, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
