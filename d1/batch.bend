@@ -4,6 +4,8 @@ import bend-kit-json@0.7.3.2/json.bend as Json
 import ../compiler/ast.bend as Ast
 import ../compiler/compile.bend as Compile
 import ../compiler/ddl.bend as Ddl
+import ../compiler/diff.bend as Diff
+import ../compiler/emit.bend as Emit
 import ../compiler/migrate.bend as Mig
 import ../compiler/parallel.bend as Par
 
@@ -114,3 +116,42 @@ def encode_migration_manifest(ms: List<&2, Mig.Migration>) -> String:
     ms
   )
   "[" ++ body ++ "]"
+
+# Structured JSON diff plan for CLI tools & AI coding agents:
+# includes version, name, filename, checksum, safe flag, destructive list,
+# reviewable SQL preview, typed Bend2 source code, and compiled statements.
+def destructive_to_json(d: Diff.DestructiveChange) -> Json.Val:
+  match d:
+    case Diff.DropTableChange{t}:
+      Json.Obj{
+        Con{(Json.utf8("kind"), Json.Str{Json.utf8("drop_table")}),
+          Con{(Json.utf8("table"), Json.Str{Json.utf8(t)}), Nil{}}}
+      }
+    case Diff.DropColumnChange{t, c}:
+      Json.Obj{
+        Con{(Json.utf8("kind"), Json.Str{Json.utf8("drop_column")}),
+          Con{(Json.utf8("table"), Json.Str{Json.utf8(t)}),
+            Con{(Json.utf8("column"), Json.Str{Json.utf8(c)}), Nil{}}}}
+      }
+
+def destructives_to_json(ds: List<&2, Diff.DestructiveChange>) -> List<&1, Json.Val>:
+  match ds:
+    case Nil{}: Nil{}
+    case Con{d, rest}: Con{destructive_to_json(d), destructives_to_json(rest)}
+
+def encode_diff_plan_json(fn_name: String, +plan: Diff.DiffPlan) -> String:
+  +m : Mig.Migration = Diff.plan_migration(plan)
+  ds : List<&2, Diff.DestructiveChange> = Diff.plan_destructive(plan)
+  stmts : List<&2, Ast.SqlStmt> = Mig.par_compile_migration(m)
+  val : Json.Val = Json.Obj{
+    Con{(Json.utf8("version"), Json.Str{Json.utf8(Mig.migration_version(m))}),
+      Con{(Json.utf8("name"), Json.Str{Json.utf8(Mig.migration_name(m))}),
+        Con{(Json.utf8("filename"), Json.Str{Json.utf8(Mig.filename(m))}),
+          Con{(Json.utf8("checksum"), Json.Str{Json.utf8(Mig.migration_checksum(m))}),
+            Con{(Json.utf8("safe"), Json.Flag{Bool.not(Diff.has_destructive(plan))}),
+              Con{(Json.utf8("destructive"), Json.Arr{destructives_to_json(ds)}),
+                Con{(Json.utf8("sql"), Json.Str{Json.utf8(Emit.render_diff_sql_preview(plan))}),
+                  Con{(Json.utf8("bend"), Json.Str{Json.utf8(Emit.emit_diff_bend(fn_name, plan))}),
+                    Con{(Json.utf8("statements"), Json.Arr{stmts_to_json(stmts)}), Nil{}}}}}}}}}}
+  }
+  Bytes.to_string(Json.encode.bytes(val))
