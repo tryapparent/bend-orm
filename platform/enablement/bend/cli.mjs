@@ -22,9 +22,8 @@ function parseArgs(argv) {
   return { cmd, modPath, flags };
 }
 
-function toRel(modPath) {
-  const abs = isAbsolute(modPath) ? modPath : resolve(process.cwd(), modPath);
-  return relative(rootDir, abs);
+function toTarget(modPath) {
+  return isAbsolute(modPath) ? modPath : resolve(process.cwd(), modPath);
 }
 
 function checkDestructive(plan, allowDestructive) {
@@ -71,13 +70,118 @@ function inspectDb(db) {
   return out;
 }
 
+function bendStr(s) {
+  return JSON.stringify(String(s));
+}
+
+function fkActionBend(act) {
+  const u = String(act || "").toUpperCase();
+  if (u === "CASCADE") return "Ddl.fk_cascade()";
+  if (u === "RESTRICT") return "Ddl.fk_restrict()";
+  if (u === "SET NULL") return "Ddl.fk_set_null()";
+  if (u === "SET DEFAULT") return "Ddl.fk_set_default()";
+  return null;
+}
+
+function colSpecFn(sqlType) {
+  const u = String(sqlType || "").toUpperCase();
+  if (u.includes("INT")) return "Schema.int_col_spec";
+  if (u.includes("REAL") || u.includes("FLOA") || u.includes("DOUB")) return "Schema.real_col_spec";
+  if (u.includes("BLOB")) return "Schema.blob_col_spec";
+  return "Schema.text_col_spec";
+}
+
+function defaultConstraintBend(dflt) {
+  if (dflt === null || dflt === undefined) return null;
+  const s = String(dflt).trim();
+  if (/^NULL$/i.test(s)) return "Ddl.default_null()";
+  if (/^'(.*)'$/s.test(s)) return `Ddl.default_text(${bendStr(s.slice(1, -1).replace(/''/g, "'"))})`;
+  if (/^\d+$/.test(s)) return `Ddl.default_nat(${s}n)`;
+  if (/^-\d+$/.test(s)) return `Ddl.default_neg(${s.slice(1)}n)`;
+  return null;
+}
+
+function pullSchemaBend(dbPath) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const tables = db
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY name")
+      .all();
+    const lines = [
+      "import Base",
+      "import apparent-bend-orm@0.3.0.0/compiler/spec.bend as SpecT",
+      "import apparent-bend-orm@0.3.0.0/ddl.bend as Ddl",
+      "import apparent-bend-orm@0.3.0.0/schema.bend as Schema",
+      "",
+    ];
+    const tableFns = [];
+    for (const { name, sql } of tables) {
+      const fn = `table_${name.replace(/[^A-Za-z0-9_]/g, "_")}`;
+      tableFns.push(`${fn}()`);
+      const cols = db.prepare(`PRAGMA table_info("${name}")`).all();
+      const fks = db.prepare(`PRAGMA foreign_key_list("${name}")`).all();
+      const ixs = db
+        .prepare(`PRAGMA index_list("${name}")`)
+        .all()
+        .filter((ix) => ix.origin === "c")
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const pkCols = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
+      const isCompositePk = pkCols.length > 1;
+      const singleFkByCol = new Map();
+      for (const fk of fks) {
+        if (!singleFkByCol.has(fk.from)) singleFkByCol.set(fk.from, fk);
+      }
+      const colLines = cols.map((c) => {
+        const cs = [];
+        if (c.pk === 1 && !isCompositePk) cs.push("Ddl.primary_key()");
+        if (c.notnull) cs.push("Ddl.not_null()");
+        const dflt = defaultConstraintBend(c.dflt_value);
+        if (dflt) cs.push(dflt);
+        const fk = singleFkByCol.get(c.name);
+        if (fk) {
+          const onDel = fkActionBend(fk.on_delete);
+          cs.push(
+            onDel
+              ? `Ddl.references_on_delete(${bendStr(fk.table)}, ${bendStr(fk.to)}, ${onDel})`
+              : `Ddl.references(${bendStr(fk.table)}, ${bendStr(fk.to)})`,
+          );
+        }
+        const csStr = cs.length ? `[${cs.join(", ")}]` : "Nil{}";
+        return `      ${colSpecFn(c.type)}(${bendStr(c.name)}, ${csStr})`;
+      });
+      const tcList = isCompositePk ? `[Ddl.pk([${pkCols.map((c) => bendStr(c.name)).join(", ")}])]` : "Nil{}";
+      const ixLines = ixs.map((ix) => {
+        const ixCols = db.prepare(`PRAGMA index_info("${ix.name}")`).all().map((c) => bendStr(c.name));
+        const ctor = ix.unique ? "Schema.unique_index_spec" : "Schema.index_spec";
+        return `      ${ctor}(${bendStr(ix.name)}, [${ixCols.join(", ")}])`;
+      });
+      const isStrict = /\bSTRICT\s*$/i.test(String(sql || ""));
+      const tableCtor = isStrict ? "Schema.table_spec" : "Schema.table_spec_non_strict";
+      lines.push(`def ${fn}() -> SpecT.TableSpec:`);
+      lines.push(`  ${tableCtor}(`);
+      lines.push(`    ${bendStr(name)},`);
+      lines.push(`    [\n${colLines.join(",\n")}\n    ],`);
+      lines.push(`    ${tcList},`);
+      lines.push(ixLines.length ? `    [\n${ixLines.join(",\n")}\n    ]` : "    Nil{}");
+      lines.push("  )");
+      lines.push("");
+    }
+    lines.push("def pulled_schema() -> SpecT.SchemaSpec:");
+    lines.push(tableFns.length ? `  Schema.schema_spec([${tableFns.join(", ")}])` : "  Schema.schema_spec(Nil{})");
+    return `${lines.join("\n")}\n`;
+  } finally {
+    db.close();
+  }
+}
+
 function usage() {
   console.error(`bend-orm migration CLI
 
 Usage:
-  cli.mjs diff <module.bend> --fn <plan_json_fn> [--format json|sql|bend] [--allow-destructive]
-  cli.mjs write-sql <module.bend> --fn <plan_json_fn> --out <dir> [--allow-destructive]
-  cli.mjs dry-run <module.bend> --v1 <v1_sql_fn> --diff <plan_json_fn> [--v2 <v2_sql_fn>] [--allow-destructive]
+  bend-orm diff <module.bend> --fn <plan_json_fn> [--format json|sql|bend] [--allow-destructive]
+  bend-orm write-sql <module.bend> --fn <plan_json_fn> --out <dir> [--allow-destructive]
+  bend-orm dry-run <module.bend> --v1 <v1_sql_fn> --diff <plan_json_fn> [--v2 <v2_sql_fn>] [--allow-destructive]
+  bend-orm pull <db.sqlite>
 `);
 }
 
@@ -87,7 +191,11 @@ async function main() {
     usage();
     process.exit(flags.help ? 0 : 1);
   }
-  const mod = await loadBendPolicy(toRel(modPath));
+  if (cmd === "pull") {
+    process.stdout.write(pullSchemaBend(toTarget(modPath)));
+    return;
+  }
+  const mod = await loadBendPolicy(toTarget(modPath));
   const allowDestructive = Boolean(flags["allow-destructive"]);
 
   if (cmd === "diff") {

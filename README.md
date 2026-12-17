@@ -65,12 +65,21 @@ def plan_v2_json() -> String:
   Batch.encode_diff_plan_json("m0002_v1_to_v2", plan)
 ```
 
-Use the built-in zero-dependency CLI to inspect, dry-run against live SQLite (`PRAGMA foreign_key_check` + fresh-`v2` parity), and write Wrangler `d1_migrations/*.sql` files (exits with code `2` on unguarded destructive changes):
+Use the installable zero-dependency **`bend-orm`** CLI (`npx github:tryapparent/bend-orm ...` or `node platform/enablement/bend/cli.mjs ...`) to inspect diffs, dry-run against live SQLite (`PRAGMA foreign_key_check` + fresh-`v2` parity), write Wrangler `d1_migrations/*.sql` files (exits `2` on unguarded destructive changes), or introspect an existing SQLite DB into Bend2 `SchemaSpec` code:
 
 ```bash
-node platform/enablement/bend/cli.mjs diff my_schema.bend --fn plan_v2_json --format sql
-node platform/enablement/bend/cli.mjs dry-run my_schema.bend --v1 v1_sql --diff plan_v2_json --v2 v2_sql
-node platform/enablement/bend/cli.mjs write-sql my_schema.bend --fn plan_v2_json --out d1_migrations/
+bend-orm diff my_schema.bend --fn plan_v2_json --format sql
+bend-orm dry-run my_schema.bend --v1 v1_sql --diff plan_v2_json --v2 v2_sql
+bend-orm write-sql my_schema.bend --fn plan_v2_json --out d1_migrations/
+bend-orm pull .wrangler/state/v3/d1/miniflare-D1DatabaseObject/local.sqlite
+```
+
+For pure native Bend2 apps (zero Node/JS runtime), wire `D1.run_migration_cli_env` in `main()`:
+
+```bend
+def main() -> IO(U32):
+  D1.run_migration_cli_env([m0001(), m0002()], Some{plan_v2()})
+# Run with: BEND_ORM_CMD=status|apply|diff|sql|bend|json D1_URL=... D1_TOKEN=... ./migrate
 ```
 
 ### 3. Checksum-Verified Migration Runner, Auth & `Result` Decoding

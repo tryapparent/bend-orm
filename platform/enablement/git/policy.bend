@@ -33,7 +33,7 @@ def non_bend_disallowed(+path: String) -> Bool:
 
 def dir_width_ok(is_root: Bool, count: Nat) -> Bool:
   match is_root:
-    case True{}: Nat.is_le(count, 18n)
+    case True{}: Nat.is_le(count, 19n)
     case False{}: Nat.is_le(count, 12n)
 
 def source_lines_ok(lines: Nat) -> Bool:

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -127,7 +127,7 @@ function runBendScript(bundleDir, script, args, timeoutMs = 480_000) {
 
 export async function loadBendPolicy(relPath) {
   const bundleDir = await ensureCompiler();
-  const absPath = join(rootDir, relPath);
+  const absPath = isAbsolute(relPath) ? relPath : join(rootDir, relPath);
   const hash = createHash("sha256")
     .update(bundleKey)
     .update(readFileSync(absPath))
@@ -520,7 +520,7 @@ async function runCli() {
   }
 
   if (stream === "d1" || stream === "all") {
-    for (const mod of ["d1/batch.bend", "d1/decode.bend", "d1/client.bend", "batch.bend", "decode.bend", "d1.bend"]) {
+    for (const mod of ["d1/batch.bend", "d1/decode.bend", "d1/client.bend", "d1/cli.bend", "batch.bend", "decode.bend", "d1.bend"]) {
       checkModule(bundleDir, mod);
     }
   }
