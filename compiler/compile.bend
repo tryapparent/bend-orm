@@ -134,6 +134,13 @@ def render_cast_type(ct: Ast.CastType) -> String:
     case Ast.CastReal{}: "REAL"
     case Ast.CastBlob{}: "BLOB"
 
+def render_raise(act: Ast.RaiseAction) -> String:
+  match act:
+    case Ast.RaiseIgnore{}: "RAISE(IGNORE)"
+    case Ast.RaiseRollback{msg}: "RAISE(ROLLBACK, " ++ quote_lit(msg) ++ ")"
+    case Ast.RaiseAbort{msg}: "RAISE(ABORT, " ++ quote_lit(msg) ++ ")"
+    case Ast.RaiseFail{msg}: "RAISE(FAIL, " ++ quote_lit(msg) ++ ")"
+
 def render_group_clause(cols: List<&2, String>) -> String:
   match cols:
     case Nil{}: ""
@@ -238,6 +245,12 @@ def compile_expr(e: Ast.Expr, st: St) -> Out:
       Out{quote_ident(table) ++ "." ++ quote_ident(col), st}
     case Ast.EExcluded{col}:
       Out{"excluded." ++ quote_ident(col), st}
+    case Ast.ENew{col}:
+      Out{"NEW." ++ quote_ident(col), st}
+    case Ast.EOld{col}:
+      Out{"OLD." ++ quote_ident(col), st}
+    case Ast.ERaise{act}:
+      Out{render_raise(act), st}
     case Ast.ELitNull{}:
       Out{"NULL", st}
     case Ast.ELitText{value}:

@@ -5,8 +5,9 @@ import ./parallel.bend as Par
 
 # Declarative SQLite / Cloudflare D1 DDL AST and pure compiler.
 # Supports CREATE TABLE [IF NOT EXISTS] ... [STRICT], column/table constraints,
-# CREATE [UNIQUE] INDEX [IF NOT EXISTS] ... [WHERE ...], ALTER TABLE ADD COLUMN
-# / RENAME TO, DROP TABLE [IF EXISTS], and DROP INDEX [IF EXISTS].
+# CREATE [UNIQUE] INDEX [IF NOT EXISTS] (sort order + expression keys) [WHERE ...],
+# CREATE TRIGGER [IF NOT EXISTS] ... BEGIN ... END, DROP TRIGGER [IF EXISTS],
+# ALTER TABLE ADD COLUMN / RENAME TO / RENAME COLUMN, DROP TABLE, and DROP INDEX.
 
 type ColType is Data:
   TText{}
@@ -24,6 +25,7 @@ type FkAction is Data:
 type ColConstraint is Data:
   CNotNull{}
   CPrimaryKey{}
+  CPrimaryKeyAutoincrement{}
   CUnique{}
   CDefault{lit: Ast.Lit}
   CReferences{table: String, col: String, on_delete: Maybe<&2, FkAction>, on_update: Maybe<&2, FkAction>}
@@ -48,6 +50,37 @@ type TableConstraint is Data:
   }
   TcCheck{expr: Ast.Expr}
 
+type IndexKey is Data:
+  IxCol{col: String, dir: Maybe<&2, Ast.OrderDir>}
+  IxExpr{expr: Ast.Expr, dir: Maybe<&2, Ast.OrderDir>}
+
+def cols_to_index_keys(cols: List<&2, String>) -> List<&2, IndexKey>:
+  match cols:
+    case Nil{}: Nil{}
+    case Con{c, rest}: Con{IxCol{c, None{}}, cols_to_index_keys(rest)}
+
+def index_keys_to_cols(keys: List<&2, IndexKey>) -> List<&2, String>:
+  match keys:
+    case Nil{}: Nil{}
+    case Con{k, rest}:
+      match k:
+        case IxCol{c, _}: Con{c, index_keys_to_cols(rest)}
+        case IxExpr{_, _}: index_keys_to_cols(rest)
+
+type TriggerTiming is Data:
+  TrigBefore{}
+  TrigAfter{}
+  TrigInsteadOf{}
+
+type TriggerEvent is Data:
+  TrigInsert{}
+  TrigUpdate{cols: List<&2, String>}
+  TrigDelete{}
+
+type TriggerStmt is Data:
+  TrigQuery{query: Ast.Query}
+  TrigRaise{action: Ast.RaiseAction}
+
 type DdlStmt is Data:
   CreateTable{
     if_not_exists: Bool,
@@ -61,8 +94,17 @@ type DdlStmt is Data:
     if_not_exists: Bool,
     name: String,
     table: String,
-    cols: List<&2, String>,
+    keys: List<&2, IndexKey>,
     where_pred: Maybe<&2, Ast.Expr>
+  }
+  CreateTrigger{
+    if_not_exists: Bool,
+    name: String,
+    timing: TriggerTiming,
+    event: TriggerEvent,
+    table: String,
+    when_pred: Maybe<&2, Ast.Expr>,
+    body: List<&2, TriggerStmt>
   }
   AlterAddColumn{
     table: String,
@@ -82,6 +124,10 @@ type DdlStmt is Data:
     name: String
   }
   DropIndex{
+    if_exists: Bool,
+    name: String
+  }
+  DropTrigger{
     if_exists: Bool,
     name: String
   }
@@ -129,12 +175,65 @@ def render_strict(flag: Bool) -> String:
     case True{}: " STRICT"
     case False{}: ""
 
+def render_opt_dir(dir: Maybe<&2, Ast.OrderDir>) -> String:
+  match dir:
+    case None{}: ""
+    case Some{d}:
+      match d:
+        case Ast.Asc{}: " ASC"
+        case Ast.Desc{}: " DESC"
+
+def render_trigger_timing(t: TriggerTiming) -> String:
+  match t:
+    case TrigBefore{}: "BEFORE"
+    case TrigAfter{}: "AFTER"
+    case TrigInsteadOf{}: "INSTEAD OF"
+
+def render_trigger_event(ev: TriggerEvent) -> String:
+  match ev:
+    case TrigInsert{}: "INSERT"
+    case TrigDelete{}: "DELETE"
+    case TrigUpdate{cols}:
+      match cols:
+        case Nil{}: "UPDATE"
+        case Con{c, rest}: "UPDATE OF " ++ Compile.join_idents(Con{c, rest})
+
+def compile_index_key(k: IndexKey, st: Compile.St) -> Compile.Out:
+  match k:
+    case IxCol{col, dir}:
+      Compile.Out{Compile.quote_ident(col) ++ render_opt_dir(dir), st}
+    case IxExpr{expr, dir}:
+      Compile.out_wrap(Compile.compile_expr(expr, st), "", render_opt_dir(dir))
+
+def compile_index_keys(ks: List<&2, IndexKey>, st: Compile.St) -> Compile.Out:
+  match ks:
+    case Nil{}: Compile.Out{"", st}
+    case Con{k, rest}:
+      Compile.out_bind(compile_index_key(k, st), s => st1 =>
+        Compile.out_bind(compile_index_keys(rest, st1), tail => st2 =>
+          Compile.Out{Compile.join_pair(s, ", ", tail), st2}))
+
+def compile_trigger_stmt(ts: TriggerStmt, st: Compile.St) -> Compile.Out:
+  match ts:
+    case TrigQuery{q}: Compile.compile_query_st(q, st)
+    case TrigRaise{act}: Compile.Out{"SELECT " ++ Compile.render_raise(act), st}
+
+def compile_trigger_body(stmts: List<&2, TriggerStmt>, st: Compile.St) -> Compile.Out:
+  match stmts:
+    case Nil{}: Compile.Out{"", st}
+    case Con{s, rest}:
+      Compile.out_bind(compile_trigger_stmt(s, st), s_sql => st1 =>
+        Compile.out_bind(compile_trigger_body(rest, st1), tail => st2 =>
+          Compile.Out{Compile.join_pair(s_sql ++ ";", " ", tail), st2}))
+
 def compile_col_constraint(c: ColConstraint, st: Compile.St) -> Compile.Out:
   match c:
     case CNotNull{}:
       Compile.Out{"NOT NULL", st}
     case CPrimaryKey{}:
       Compile.Out{"PRIMARY KEY", st}
+    case CPrimaryKeyAutoincrement{}:
+      Compile.Out{"PRIMARY KEY AUTOINCREMENT", st}
     case CUnique{}:
       Compile.Out{"UNIQUE", st}
     case CDefault{lit}:
@@ -209,17 +308,30 @@ def compile_ddl_st(d: DdlStmt, st: Compile.St) -> Compile.Out:
               ++ render_strict(strict),
             st2
           }))
-    case CreateIndex{unique, if_not_exists, name, table, cols, where_pred}:
-      Compile.out_bind(Compile.compile_maybe_expr(" WHERE ", where_pred, st), where_sql => st1 =>
-        Compile.Out{
-          "CREATE " ++ render_unique_kw(unique) ++ "INDEX "
-            ++ render_if_not_exists(if_not_exists)
-            ++ Compile.quote_ident(name) ++ " ON "
-            ++ Compile.quote_ident(table) ++ " ("
-            ++ Compile.join_idents(cols) ++ ")"
-            ++ where_sql,
-          st1
-        })
+    case CreateIndex{unique, if_not_exists, name, table, keys, where_pred}:
+      Compile.out_bind(compile_index_keys(keys, st), keys_sql => st1 =>
+        Compile.out_bind(Compile.compile_maybe_expr(" WHERE ", where_pred, st1), where_sql => st2 =>
+          Compile.Out{
+            "CREATE " ++ render_unique_kw(unique) ++ "INDEX "
+              ++ render_if_not_exists(if_not_exists)
+              ++ Compile.quote_ident(name) ++ " ON "
+              ++ Compile.quote_ident(table) ++ " ("
+              ++ keys_sql ++ ")"
+              ++ where_sql,
+            st2
+          }))
+    case CreateTrigger{if_not_exists, name, timing, event, table, when_pred, body}:
+      Compile.out_bind(Compile.compile_maybe_expr(" WHEN ", when_pred, st), when_sql => st1 =>
+        Compile.out_bind(compile_trigger_body(body, st1), body_sql => st2 =>
+          Compile.Out{
+            "CREATE TRIGGER " ++ render_if_not_exists(if_not_exists)
+              ++ Compile.quote_ident(name) ++ " "
+              ++ render_trigger_timing(timing) ++ " "
+              ++ render_trigger_event(event) ++ " ON "
+              ++ Compile.quote_ident(table) ++ " FOR EACH ROW"
+              ++ when_sql ++ " BEGIN " ++ body_sql ++ " END",
+            st2
+          }))
     case AlterAddColumn{table, col}:
       Compile.out_bind(compile_col_def(col, st), col_sql => st1 =>
         Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1})
@@ -235,6 +347,8 @@ def compile_ddl_st(d: DdlStmt, st: Compile.St) -> Compile.Out:
       Compile.Out{"DROP TABLE " ++ render_if_exists(if_exists) ++ Compile.quote_ident(name), st}
     case DropIndex{if_exists, name}:
       Compile.Out{"DROP INDEX " ++ render_if_exists(if_exists) ++ Compile.quote_ident(name), st}
+    case DropTrigger{if_exists, name}:
+      Compile.Out{"DROP TRIGGER " ++ render_if_exists(if_exists) ++ Compile.quote_ident(name), st}
 
 def compile_ddl(d: DdlStmt) -> Ast.SqlStmt:
   Compile.out_to_stmt(compile_ddl_st(d, Compile.st_init()))

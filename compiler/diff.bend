@@ -264,6 +264,7 @@ def has_pk_or_unique(cs: List<&2, Ddl.ColConstraint>) -> Bool:
     case Con{c, rest}:
       match c:
         case Ddl.CPrimaryKey{}: True{}
+        case Ddl.CPrimaryKeyAutoincrement{}: True{}
         case Ddl.CUnique{}: True{}
         case _: has_pk_or_unique(rest)
 

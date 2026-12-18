@@ -73,6 +73,29 @@ def bend_str_list(xs: List<&2, String>) -> String:
     case Nil{}: "Nil{}"
     case Con{s, rest}: "[" ++ bend_str_list_items(Con{s, rest}) ++ "]"
 
+def map_cons_maybe(c: String, m: Maybe<&2, List<&2, String>>) -> Maybe<&2, List<&2, String>>:
+  match m:
+    case None{}: None{}
+    case Some{rest}: Some{Con{c, rest}}
+
+def plain_index_cols(keys: List<&2, Ddl.IndexKey>) -> Maybe<&2, List<&2, String>>:
+  match keys:
+    case Nil{}: Some{Nil{}}
+    case Con{k, rest}:
+      match k:
+        case Ddl.IxCol{c, None{}}: map_cons_maybe(c, plain_index_cols(rest))
+        case _: None{}
+
+def emit_create_index_step(mcols: Maybe<&2, List<&2, String>>, uniq: Bool, name: String, tbl: String, fallback: String) -> String:
+  match mcols:
+    case None{}: fallback
+    case Some{cols}:
+      match uniq:
+        case False{}:
+          "    Ddl.step_ddl(Ddl.create_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
+        case True{}:
+          "    Ddl.step_ddl(Ddl.create_unique_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
+
 def emit_ddl_step(d: Ddl.DdlStmt) -> String:
   match d:
     case Ddl.AlterRenameTable{t, new_t}:
@@ -87,10 +110,18 @@ def emit_ddl_step(d: Ddl.DdlStmt) -> String:
       "    Ddl.step_ddl(Ddl.drop_index_if_exists(" ++ bend_str(name) ++ "))"
     case Ddl.DropIndex{False{}, name}:
       "    Ddl.step_ddl(Ddl.drop_index(" ++ bend_str(name) ++ "))"
-    case Ddl.CreateIndex{False{}, True{}, name, tbl, cols, None{}}:
-      "    Ddl.step_ddl(Ddl.create_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
-    case Ddl.CreateIndex{True{}, True{}, name, tbl, cols, None{}}:
-      "    Ddl.step_ddl(Ddl.create_unique_index_if_not_exists(" ++ bend_str(name) ++ ", " ++ bend_str(tbl) ++ ", " ++ bend_str_list(cols) ++ "))"
+    case Ddl.DropTrigger{True{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_trigger_if_exists(" ++ bend_str(name) ++ "))"
+    case Ddl.DropTrigger{False{}, name}:
+      "    Ddl.step_ddl(Ddl.drop_trigger(" ++ bend_str(name) ++ "))"
+    case Ddl.CreateIndex{+uniq, True{}, +name, +tbl, +keys, None{}}:
+      emit_create_index_step(
+        plain_index_cols(keys),
+        uniq,
+        name,
+        tbl,
+        "    Ddl.step_query(Orm.raw(" ++ bend_str(Ddl.render_ddl(Ddl.CreateIndex{uniq, True{}, name, tbl, keys, None{}})) ++ ", Nil{}))"
+      )
     case other:
       "    Ddl.step_query(Orm.raw(" ++ bend_str(Ddl.render_ddl(other)) ++ ", Nil{}))"
 

@@ -57,6 +57,7 @@ def not_in_lit_nats(e: Ast.Expr, xs: List<&2, Nat>) -> Ast.Expr: Ast.ENotInLit{e
 # Column constraints
 def not_null() -> Ddl.ColConstraint: Ddl.CNotNull{}
 def primary_key() -> Ddl.ColConstraint: Ddl.CPrimaryKey{}
+def primary_key_autoincrement() -> Ddl.ColConstraint: Ddl.CPrimaryKeyAutoincrement{}
 def unique() -> Ddl.ColConstraint: Ddl.CUnique{}
 def default_lit(lit: Ast.Lit) -> Ddl.ColConstraint: Ddl.CDefault{lit}
 def default_null() -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNull{}}
@@ -97,20 +98,71 @@ def create_table_if_not_exists(name: String, cols: List<&2, Ddl.ColDef>, constra
 def create_table_strict_if_not_exists(name: String, cols: List<&2, Ddl.ColDef>, constraints: List<&2, Ddl.TableConstraint>) -> Ddl.DdlStmt:
   Ddl.CreateTable{True{}, name, cols, constraints, True{}}
 
+# Index keys (sort direction + expression keys)
+def ix_col(col: String) -> Ddl.IndexKey: Ddl.IxCol{col, None{}}
+def ix_col_asc(col: String) -> Ddl.IndexKey: Ddl.IxCol{col, Some{Ast.Asc{}}}
+def ix_col_desc(col: String) -> Ddl.IndexKey: Ddl.IxCol{col, Some{Ast.Desc{}}}
+def ix_expr(expr: Ast.Expr) -> Ddl.IndexKey: Ddl.IxExpr{expr, None{}}
+def ix_expr_asc(expr: Ast.Expr) -> Ddl.IndexKey: Ddl.IxExpr{expr, Some{Ast.Asc{}}}
+def ix_expr_desc(expr: Ast.Expr) -> Ddl.IndexKey: Ddl.IxExpr{expr, Some{Ast.Desc{}}}
+
+# Trigger timing, events, RAISE actions & body statements
+def trig_before() -> Ddl.TriggerTiming: Ddl.TrigBefore{}
+def trig_after() -> Ddl.TriggerTiming: Ddl.TrigAfter{}
+def trig_instead_of() -> Ddl.TriggerTiming: Ddl.TrigInsteadOf{}
+def trig_insert() -> Ddl.TriggerEvent: Ddl.TrigInsert{}
+def trig_update() -> Ddl.TriggerEvent: Ddl.TrigUpdate{Nil{}}
+def trig_update_of(cols: List<&2, String>) -> Ddl.TriggerEvent: Ddl.TrigUpdate{cols}
+def trig_delete() -> Ddl.TriggerEvent: Ddl.TrigDelete{}
+def raise_ignore() -> Ast.RaiseAction: Ast.RaiseIgnore{}
+def raise_rollback(msg: String) -> Ast.RaiseAction: Ast.RaiseRollback{msg}
+def raise_abort(msg: String) -> Ast.RaiseAction: Ast.RaiseAbort{msg}
+def raise_fail(msg: String) -> Ast.RaiseAction: Ast.RaiseFail{msg}
+def trig_query(q: Ast.Query) -> Ddl.TriggerStmt: Ddl.TrigQuery{q}
+def trig_raise(act: Ast.RaiseAction) -> Ddl.TriggerStmt: Ddl.TrigRaise{act}
+def trig_raise_ignore() -> Ddl.TriggerStmt: Ddl.TrigRaise{Ast.RaiseIgnore{}}
+def trig_raise_rollback(msg: String) -> Ddl.TriggerStmt: Ddl.TrigRaise{Ast.RaiseRollback{msg}}
+def trig_raise_abort(msg: String) -> Ddl.TriggerStmt: Ddl.TrigRaise{Ast.RaiseAbort{msg}}
+def trig_raise_fail(msg: String) -> Ddl.TriggerStmt: Ddl.TrigRaise{Ast.RaiseFail{msg}}
+
 def create_index(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
-  Ddl.CreateIndex{False{}, False{}, name, table, cols, None{}}
+  Ddl.CreateIndex{False{}, False{}, name, table, Ddl.cols_to_index_keys(cols), None{}}
 
 def create_index_if_not_exists(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
-  Ddl.CreateIndex{False{}, True{}, name, table, cols, None{}}
+  Ddl.CreateIndex{False{}, True{}, name, table, Ddl.cols_to_index_keys(cols), None{}}
 
 def create_unique_index(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
-  Ddl.CreateIndex{True{}, False{}, name, table, cols, None{}}
+  Ddl.CreateIndex{True{}, False{}, name, table, Ddl.cols_to_index_keys(cols), None{}}
 
 def create_unique_index_if_not_exists(name: String, table: String, cols: List<&2, String>) -> Ddl.DdlStmt:
-  Ddl.CreateIndex{True{}, True{}, name, table, cols, None{}}
+  Ddl.CreateIndex{True{}, True{}, name, table, Ddl.cols_to_index_keys(cols), None{}}
 
 def create_partial_index(unique_flag: Bool, if_not_exists: Bool, name: String, table: String, cols: List<&2, String>, where_pred: Ast.Expr) -> Ddl.DdlStmt:
-  Ddl.CreateIndex{unique_flag, if_not_exists, name, table, cols, Some{where_pred}}
+  Ddl.CreateIndex{unique_flag, if_not_exists, name, table, Ddl.cols_to_index_keys(cols), Some{where_pred}}
+
+def create_index_keys(unique_flag: Bool, if_not_exists: Bool, name: String, table: String, keys: List<&2, Ddl.IndexKey>, where_pred: Maybe<&2, Ast.Expr>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{unique_flag, if_not_exists, name, table, keys, where_pred}
+
+def create_key_index(name: String, table: String, keys: List<&2, Ddl.IndexKey>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{False{}, False{}, name, table, keys, None{}}
+
+def create_key_index_if_not_exists(name: String, table: String, keys: List<&2, Ddl.IndexKey>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{False{}, True{}, name, table, keys, None{}}
+
+def create_unique_key_index(name: String, table: String, keys: List<&2, Ddl.IndexKey>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{True{}, False{}, name, table, keys, None{}}
+
+def create_unique_key_index_if_not_exists(name: String, table: String, keys: List<&2, Ddl.IndexKey>) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{True{}, True{}, name, table, keys, None{}}
+
+def create_partial_key_index(unique_flag: Bool, if_not_exists: Bool, name: String, table: String, keys: List<&2, Ddl.IndexKey>, where_pred: Ast.Expr) -> Ddl.DdlStmt:
+  Ddl.CreateIndex{unique_flag, if_not_exists, name, table, keys, Some{where_pred}}
+
+def create_trigger(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEvent, table: String, when_pred: Maybe<&2, Ast.Expr>, body: List<&2, Ddl.TriggerStmt>) -> Ddl.DdlStmt:
+  Ddl.CreateTrigger{False{}, name, timing, event, table, when_pred, body}
+
+def create_trigger_if_not_exists(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEvent, table: String, when_pred: Maybe<&2, Ast.Expr>, body: List<&2, Ddl.TriggerStmt>) -> Ddl.DdlStmt:
+  Ddl.CreateTrigger{True{}, name, timing, event, table, when_pred, body}
 
 def alter_add_column(table: String, col: Ddl.ColDef) -> Ddl.DdlStmt:
   Ddl.AlterAddColumn{table, col}
@@ -133,6 +185,12 @@ def drop_index(name: String) -> Ddl.DdlStmt:
 def drop_index_if_exists(name: String) -> Ddl.DdlStmt:
   Ddl.DropIndex{True{}, name}
 
+def drop_trigger(name: String) -> Ddl.DdlStmt:
+  Ddl.DropTrigger{False{}, name}
+
+def drop_trigger_if_exists(name: String) -> Ddl.DdlStmt:
+  Ddl.DropTrigger{True{}, name}
+
 # Compilation
 def compile(d: Ddl.DdlStmt) -> Ast.SqlStmt: Ddl.compile_ddl(d)
 def render(d: Ddl.DdlStmt) -> String: Ddl.render_ddl(d)
@@ -147,6 +205,8 @@ def migration_version(m: Mig.Migration) -> String: Mig.migration_version(m)
 def migration_name(m: Mig.Migration) -> String: Mig.migration_name(m)
 def migration_steps(m: Mig.Migration) -> List<&2, Mig.MigrationStep>: Mig.migration_steps(m)
 def migration_filename(m: Mig.Migration) -> String: Mig.filename(m)
+def migration_filename_with_sep(sep: String, m: Mig.Migration) -> String: Mig.filename_with_sep(sep, m)
+def migration_filename_hyphen(m: Mig.Migration) -> String: Mig.filename_hyphen(m)
 
 def compile_step(s: Mig.MigrationStep) -> Ast.SqlStmt: Mig.compile_step(s)
 def compile_steps(xs: List<&2, Mig.MigrationStep>) -> List<&2, Ast.SqlStmt>: Mig.compile_steps(xs)
@@ -185,6 +245,26 @@ def migration_checksum(m: Mig.Migration) -> String: Mig.migration_checksum(m)
 def d1_migrations_ledger_table() -> Ddl.DdlStmt: Mig.d1_migrations_ledger_table()
 def record_migration_checksum(+m: Mig.Migration, applied_at: String) -> Ast.Query: Mig.record_migration_checksum_query(m, applied_at)
 def list_applied_checksums() -> Ast.Query: Mig.list_applied_checksums_query()
+
+def ledger_checksum() -> Mig.LedgerMode: Mig.LedgerChecksum{}
+def ledger_wrangler() -> Mig.LedgerMode: Mig.LedgerWrangler{}
+def migration_config(table: String, mode: Mig.LedgerMode, filename_sep: String) -> Mig.MigrationConfig: Mig.migration_config(table, mode, filename_sep)
+def default_migration_config() -> Mig.MigrationConfig: Mig.default_migration_config()
+def wrangler_migration_config() -> Mig.MigrationConfig: Mig.wrangler_migration_config()
+def wrangler_hyphen_config() -> Mig.MigrationConfig: Mig.wrangler_hyphen_config()
+def migration_config_table(table: String) -> Mig.MigrationConfig: Mig.migration_config_table(table)
+def wrangler_config_for(table: String, filename_sep: String) -> Mig.MigrationConfig: Mig.wrangler_config_for(table, filename_sep)
+def config_filename(cfg: Mig.MigrationConfig, m: Mig.Migration) -> String: Mig.config_filename(cfg, m)
+def migrations_table_ddl(table: String) -> Ddl.DdlStmt: Mig.migrations_table_ddl(table)
+def wrangler_migrations_table_ddl(table: String) -> Ddl.DdlStmt: Mig.wrangler_migrations_table_ddl(table)
+def migrations_ledger_table_ddl(table: String) -> Ddl.DdlStmt: Mig.migrations_ledger_table_ddl(table)
+def record_migration_in_table(table: String, fname: String, applied_at: String) -> Ast.Query: Mig.record_migration_in_table(table, fname, applied_at)
+def record_migration_checksum_in_table(table: String, fname: String, checksum: String, applied_at: String) -> Ast.Query: Mig.record_migration_checksum_in_table(table, fname, checksum, applied_at)
+def list_applied_migrations_in_table(table: String) -> Ast.Query: Mig.list_applied_migrations_in_table(table)
+def list_applied_checksums_in_table(table: String) -> Ast.Query: Mig.list_applied_checksums_in_table(table)
+def ledger_init_ddl_for(cfg: Mig.MigrationConfig) -> Ddl.DdlStmt: Mig.ledger_init_ddl_for(cfg)
+def list_applied_query_for(cfg: Mig.MigrationConfig) -> Ast.Query: Mig.list_applied_query_for(cfg)
+def record_migration_query_for(cfg: Mig.MigrationConfig, +m: Mig.Migration, applied_at: String) -> Ast.Query: Mig.record_migration_query_for(cfg, m, applied_at)
 
 # Declarative Schema-Diff Migration Generator & Emitters
 def rename_table(from_table: String, to_table: String) -> Diff.RenameHint:
@@ -225,6 +305,9 @@ def introspect_tables_query() -> Ast.Query:
 
 def introspect_indexes_query() -> Ast.Query:
   Ast.QRaw{"SELECT \"name\", \"tbl_name\", \"sql\" FROM \"sqlite_master\" WHERE \"type\" = 'index' AND \"sql\" IS NOT NULL ORDER BY \"name\" ASC", Nil{}}
+
+def introspect_triggers_query() -> Ast.Query:
+  Ast.QRaw{"SELECT \"name\", \"tbl_name\", \"sql\" FROM \"sqlite_master\" WHERE \"type\" = 'trigger' AND \"sql\" IS NOT NULL ORDER BY \"name\" ASC", Nil{}}
 
 def pragma_foreign_keys_off() -> Ast.Query: Ast.QRaw{"PRAGMA foreign_keys = OFF", Nil{}}
 def pragma_foreign_keys_on() -> Ast.Query: Ast.QRaw{"PRAGMA foreign_keys = ON", Nil{}}

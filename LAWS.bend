@@ -230,11 +230,55 @@ law table_constraints_preserves_wf:
   for h: st_wf(st)
   st_wf(Compile.out_st(Ddl.compile_table_constraints(tcs, st)))
 
+law index_key_preserves_wf:
+  for +k: Ddl.IndexKey
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_index_key(k, st)))
+
+law index_keys_preserves_wf:
+  for +ks: List<&2, Ddl.IndexKey>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_index_keys(ks, st)))
+
+law trigger_stmt_preserves_wf:
+  for +ts: Ddl.TriggerStmt
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_trigger_stmt(ts, st)))
+
+law trigger_body_preserves_wf:
+  for +stmts: List<&2, Ddl.TriggerStmt>
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_trigger_body(stmts, st)))
+
 law ddl_preserves_wf:
   for +d: Ddl.DdlStmt
   for +st: Compile.St
   for h: st_wf(st)
   st_wf(Compile.out_st(Ddl.compile_ddl_st(d, st)))
+
+law ledger_init_preserves_wf:
+  for +cfg: Mig.MigrationConfig
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Ddl.compile_ddl_st(Mig.ledger_init_ddl_for(cfg), st)))
+
+law list_applied_preserves_wf:
+  for +cfg: Mig.MigrationConfig
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_query_st(Mig.list_applied_query_for(cfg), st)))
+
+law record_migration_preserves_wf:
+  for +cfg: Mig.MigrationConfig
+  for +m: Mig.Migration
+  for +ts: String
+  for +st: Compile.St
+  for h: st_wf(st)
+  st_wf(Compile.out_st(Compile.compile_query_st(Mig.record_migration_query_for(cfg, m, ts), st)))
 
 law migration_step_preserves_wf:
   for +s: Mig.MigrationStep
@@ -273,6 +317,64 @@ law create_partial_index_sql:
 
 law migration_filename_format:
   {Mig.filename(Mig.migration("0001", "init", Nil{})) == "0001_init.sql" : String}
+
+law migration_filename_hyphen_format:
+  {Mig.filename_hyphen(Mig.migration("0001", "credit-ledger", Nil{})) == "0001-credit-ledger.sql" : String}
+
+law create_trigger_raise_sql:
+  {Ddl.compile_ddl(DdlApi.create_trigger_if_not_exists(
+    "trg_ledger_no_update",
+    DdlApi.trig_before(),
+    DdlApi.trig_update(),
+    "credit_ledger",
+    None{},
+    [DdlApi.trig_raise_abort("credit_ledger is append-only")]
+  ))
+    == Ast.SqlStmt{"CREATE TRIGGER IF NOT EXISTS \"trg_ledger_no_update\" BEFORE UPDATE ON \"credit_ledger\" FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'credit_ledger is append-only'); END", Nil{}}
+    : Ast.SqlStmt}
+
+law create_trigger_after_update_of_sql:
+  {Ddl.compile_ddl(DdlApi.create_trigger_if_not_exists(
+    "trg_runs_status_audit",
+    DdlApi.trig_after(),
+    DdlApi.trig_update_of(["status"]),
+    "runs",
+    Some{Orm.ne(Orm.old_col("status"), Orm.new_col("status"))},
+    [DdlApi.trig_query(Orm.insert("status_history", [
+      Orm.field("run_id", Orm.new_col("run_id")),
+      Orm.field("from_status", Orm.old_col("status")),
+      Orm.field("to_status", Orm.new_col("status"))
+    ]))]
+  ))
+    == Ast.SqlStmt{"CREATE TRIGGER IF NOT EXISTS \"trg_runs_status_audit\" AFTER UPDATE OF \"status\" ON \"runs\" FOR EACH ROW WHEN (OLD.\"status\" <> NEW.\"status\") BEGIN INSERT INTO \"status_history\" (\"run_id\", \"from_status\", \"to_status\") VALUES (NEW.\"run_id\", OLD.\"status\", NEW.\"status\"); END", Nil{}}
+    : Ast.SqlStmt}
+
+law drop_trigger_sql:
+  {Ddl.compile_ddl(DdlApi.drop_trigger_if_exists("trg_ledger_no_update"))
+    == Ast.SqlStmt{"DROP TRIGGER IF EXISTS \"trg_ledger_no_update\"", Nil{}}
+    : Ast.SqlStmt}
+
+law create_key_expr_index_sql:
+  {Ddl.compile_ddl(DdlApi.create_partial_key_index(
+    False{},
+    True{},
+    "idx_journal_deadline",
+    "sandbox_journal",
+    [DdlApi.ix_col_desc("created_ms"), DdlApi.ix_expr_asc(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs"))],
+    Orm.is_not_null(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs"))
+  ))
+    == Ast.SqlStmt{"CREATE INDEX IF NOT EXISTS \"idx_journal_deadline\" ON \"sandbox_journal\" (\"created_ms\" DESC, json_extract(\"state_json\", '$.spec.cleanupDeadlineMs') ASC) WHERE (json_extract(\"state_json\", '$.spec.cleanupDeadlineMs') IS NOT NULL)", Nil{}}
+    : Ast.SqlStmt}
+
+law wrangler_ledger_ddl_sql:
+  {Ddl.compile_ddl(Mig.ledger_init_ddl_for(Mig.wrangler_config_for("d1_migrations_autopilot", "-")))
+    == Ast.SqlStmt{"CREATE TABLE IF NOT EXISTS \"d1_migrations_autopilot\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"name\" TEXT UNIQUE, \"applied_at\" TEXT NOT NULL)", Nil{}}
+    : Ast.SqlStmt}
+
+law wrangler_record_migration_sql:
+  {Compile.compile(Mig.record_migration_query_for(Mig.wrangler_hyphen_config(), Mig.migration("0001", "credit-ledger", Nil{}), "2026-12-18T00:00:00Z"))
+    == Ast.SqlStmt{"INSERT INTO \"d1_migrations\" (\"name\", \"applied_at\") VALUES (?1, ?2) ON CONFLICT(\"name\") DO NOTHING", [Ast.VText{"0001-credit-ledger.sql"}, Ast.VText{"2026-12-18T00:00:00Z"}]}
+    : Ast.SqlStmt}
 
 law nullif_and_upsert_sql:
   {Compile.compile(Orm.on_conflict_do_update(

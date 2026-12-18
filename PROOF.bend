@@ -17,6 +17,13 @@ def Laws.empty_in_is_false(): {==}
 def Laws.create_table_strict_sql(): {==}
 def Laws.create_partial_index_sql(): {==}
 def Laws.migration_filename_format(): {==}
+def Laws.migration_filename_hyphen_format(): {==}
+def Laws.create_trigger_raise_sql(): {==}
+def Laws.create_trigger_after_update_of_sql(): {==}
+def Laws.drop_trigger_sql(): {==}
+def Laws.create_key_expr_index_sql(): {==}
+def Laws.wrangler_ledger_ddl_sql(): {==}
+def Laws.wrangler_record_migration_sql(): {==}
 def Laws.nullif_and_upsert_sql(): {==}
 def Laws.diff_empty_schema_empty(hints, ver, name): {==}
 def Laws.diff_same_schema_empty(): {==}
@@ -54,100 +61,45 @@ def Laws.vals_preserves_wf(vals, st, h):
   match vals:
     case Nil{}: h
     case Con{v, rest}:
-      Laws.out_bind_preserves_wf(
-        Compile.st_push(st, v),
-        s => st1 => Compile.out_bind(Compile.compile_vals(rest, st1), tail => st2 =>
-          Compile.Out{Compile.join_pair(s, ", ", tail), st2}),
-        Laws.push_preserves_wf(st, v, h),
-        s => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_vals(rest, st1),
-            tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
-            Laws.vals_preserves_wf(rest, st1, h1),
-            tail => st2 => h2 => h2))
+      Laws.out_bind_preserves_wf(Compile.st_push(st, v), s => st1 => Compile.out_bind(Compile.compile_vals(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}), Laws.push_preserves_wf(st, v, h), s => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_vals(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}, Laws.vals_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
 
 def Laws.in_vals_preserves_wf(neg, lhs, vals, st, h):
   match vals:
     case Nil{}: h
     case Con{v, rest}:
-      Laws.out_wrap_preserves_wf(
-        Compile.compile_vals(Con{v, rest}, st),
-        "(" ++ lhs ++ Compile.render_in_op(neg),
-        "))",
-        Laws.vals_preserves_wf(Con{v, rest}, st, h))
+      Laws.out_wrap_preserves_wf(Compile.compile_vals(Con{v, rest}, st), "(" ++ lhs ++ Compile.render_in_op(neg), "))", Laws.vals_preserves_wf(Con{v, rest}, st, h))
 
 def Laws.expr_preserves_wf(e, st, h):
   match e:
-    case Ast.EParam{v}:
-      Laws.push_preserves_wf(st, v, h)
+    case Ast.EParam{v}: Laws.push_preserves_wf(st, v, h)
     case Ast.ECol{_}: h
     case Ast.EQual{_, _}: h
     case Ast.EExcluded{_}: h
+    case Ast.ENew{_}: h
+    case Ast.EOld{_}: h
+    case Ast.ERaise{_}: h
     case Ast.ELitNull{}: h
     case Ast.ELitText{_}: h
     case Ast.ELitNat{_}: h
     case Ast.ELitInt{_, _}: h
     case Ast.EBin{op, left, right}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(left, st),
-        ls => st1 => Compile.out_bind(Compile.compile_expr(right, st1), rs => st2 =>
-          Compile.Out{"(" ++ ls ++ Compile.render_op(op) ++ rs ++ ")", st2}),
-        Laws.expr_preserves_wf(left, st, h),
-        ls => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(right, st1),
-            rs => st2 => Compile.Out{"(" ++ ls ++ Compile.render_op(op) ++ rs ++ ")", st2},
-            Laws.expr_preserves_wf(right, st1, h1),
-            rs => st2 => h2 => h2))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(left, st), ls => st1 => Compile.out_bind(Compile.compile_expr(right, st1), rs => st2 => Compile.Out{"(" ++ ls ++ Compile.render_op(op) ++ rs ++ ")", st2}), Laws.expr_preserves_wf(left, st, h), ls => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(right, st1), rs => st2 => Compile.Out{"(" ++ ls ++ Compile.render_op(op) ++ rs ++ ")", st2}, Laws.expr_preserves_wf(right, st1, h1), rs => st2 => h2 => h2))
     case Ast.ENot{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(NOT ", ")", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EBetween{inner, low, high}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(inner, st),
-        se => st1 => Compile.out_bind(Compile.compile_expr(low, st1), slo => st2 =>
-          Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 =>
-            Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3})),
-        Laws.expr_preserves_wf(inner, st, h),
-        se => st1 => h1 =>
-          Laws.out_bind_preserves_wf(
-            Compile.compile_expr(low, st1),
-            slo => st2 => Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 =>
-              Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3}),
-            Laws.expr_preserves_wf(low, st1, h1),
-            slo => st2 => h2 =>
-              Laws.out_bind_preserves_wf(
-                Compile.compile_expr(high, st2),
-                shi => st3 => Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3},
-                Laws.expr_preserves_wf(high, st2, h2),
-                shi => st3 => h3 => h3)))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(inner, st), se => st1 => Compile.out_bind(Compile.compile_expr(low, st1), slo => st2 => Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 => Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3})), Laws.expr_preserves_wf(inner, st, h), se => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(low, st1), slo => st2 => Compile.out_bind(Compile.compile_expr(high, st2), shi => st3 => Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3}), Laws.expr_preserves_wf(low, st1, h1), slo => st2 => h2 => Laws.out_bind_preserves_wf(Compile.compile_expr(high, st2), shi => st3 => Compile.Out{"(" ++ se ++ " BETWEEN " ++ slo ++ " AND " ++ shi ++ ")", st3}, Laws.expr_preserves_wf(high, st2, h2), shi => st3 => h3 => h3)))
     case Ast.EIsNull{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(", " IS NULL)", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EIsNotNull{inner}:
       Laws.out_wrap_preserves_wf(Compile.compile_expr(inner, st), "(", " IS NOT NULL)", Laws.expr_preserves_wf(inner, st, h))
     case Ast.EIn{inner, vals}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(inner, st),
-        lhs => st1 => Compile.compile_in_vals(False{}, lhs, vals, st1),
-        Laws.expr_preserves_wf(inner, st, h),
-        lhs => st1 => h1 => Laws.in_vals_preserves_wf(False{}, lhs, vals, st1, h1))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(inner, st), lhs => st1 => Compile.compile_in_vals(False{}, lhs, vals, st1), Laws.expr_preserves_wf(inner, st, h), lhs => st1 => h1 => Laws.in_vals_preserves_wf(False{}, lhs, vals, st1, h1))
     case Ast.ENotIn{inner, vals}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(inner, st),
-        lhs => st1 => Compile.compile_in_vals(True{}, lhs, vals, st1),
-        Laws.expr_preserves_wf(inner, st, h),
-        lhs => st1 => h1 => Laws.in_vals_preserves_wf(True{}, lhs, vals, st1, h1))
+      Laws.out_bind_preserves_wf(Compile.compile_expr(inner, st), lhs => st1 => Compile.compile_in_vals(True{}, lhs, vals, st1), Laws.expr_preserves_wf(inner, st, h), lhs => st1 => h1 => Laws.in_vals_preserves_wf(True{}, lhs, vals, st1, h1))
     case Ast.EInLit{inner, lits}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(inner, st),
-        lhs => st1 => Compile.Out{Compile.render_in_lits(False{}, lhs, lits), st1},
-        Laws.expr_preserves_wf(inner, st, h),
-        lhs => st1 => h1 => h1)
+      Laws.out_bind_preserves_wf(Compile.compile_expr(inner, st), lhs => st1 => Compile.Out{Compile.render_in_lits(False{}, lhs, lits), st1}, Laws.expr_preserves_wf(inner, st, h), lhs => st1 => h1 => h1)
     case Ast.ENotInLit{inner, lits}:
-      Laws.out_bind_preserves_wf(
-        Compile.compile_expr(inner, st),
-        lhs => st1 => Compile.Out{Compile.render_in_lits(True{}, lhs, lits), st1},
-        Laws.expr_preserves_wf(inner, st, h),
-        lhs => st1 => h1 => h1)
+      Laws.out_bind_preserves_wf(Compile.compile_expr(inner, st), lhs => st1 => Compile.Out{Compile.render_in_lits(True{}, lhs, lits), st1}, Laws.expr_preserves_wf(inner, st, h), lhs => st1 => h1 => h1)
     case Ast.ECoalesce{a, b}:
       Laws.out_bind_preserves_wf(Compile.compile_expr(a, st), sa => st1 => Compile.out_bind(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2}), Laws.expr_preserves_wf(a, st, h), sa => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_expr(b, st1), sb => st2 => Compile.Out{"COALESCE(" ++ sa ++ ", " ++ sb ++ ")", st2}, Laws.expr_preserves_wf(b, st1, h1), sb => st2 => h2 => h2))
     case Ast.ENullIf{a, b}:
@@ -412,6 +364,7 @@ def Laws.col_constraint_preserves_wf(c, st, h):
   match c:
     case Ddl.CNotNull{}: h
     case Ddl.CPrimaryKey{}: h
+    case Ddl.CPrimaryKeyAutoincrement{}: h
     case Ddl.CUnique{}: h
     case Ddl.CDefault{_}: h
     case Ddl.CReferences{_, _, _, _}: h
@@ -467,28 +420,53 @@ def Laws.table_constraints_preserves_wf(tcs, st, h):
           tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2},
           Laws.table_constraints_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
 
+def Laws.index_key_preserves_wf(k, st, h):
+  match k:
+    case Ddl.IxCol{_, _}: h
+    case Ddl.IxExpr{expr, dir}:
+      Laws.out_wrap_preserves_wf(Compile.compile_expr(expr, st), "", Ddl.render_opt_dir(dir), Laws.expr_preserves_wf(expr, st, h))
+
+def Laws.index_keys_preserves_wf(ks, st, h):
+  match ks:
+    case Nil{}: h
+    case Con{k, rest}:
+      Laws.out_bind_preserves_wf(Ddl.compile_index_key(k, st), s => st1 => Compile.out_bind(Ddl.compile_index_keys(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}), Laws.index_key_preserves_wf(k, st, h), s => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_index_keys(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s, ", ", tail), st2}, Laws.index_keys_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
+
+def Laws.trigger_stmt_preserves_wf(ts, st, h):
+  match ts:
+    case Ddl.TrigQuery{q}: Laws.query_preserves_wf(q, st, h)
+    case Ddl.TrigRaise{_}: h
+
+def Laws.trigger_body_preserves_wf(stmts, st, h):
+  match stmts:
+    case Nil{}: h
+    case Con{s, rest}:
+      Laws.out_bind_preserves_wf(Ddl.compile_trigger_stmt(s, st), s_sql => st1 => Compile.out_bind(Ddl.compile_trigger_body(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s_sql ++ ";", " ", tail), st2}), Laws.trigger_stmt_preserves_wf(s, st, h), s_sql => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_trigger_body(rest, st1), tail => st2 => Compile.Out{Compile.join_pair(s_sql ++ ";", " ", tail), st2}, Laws.trigger_body_preserves_wf(rest, st1, h1), tail => st2 => h2 => h2))
+
 def Laws.ddl_preserves_wf(d, st, h):
   match d:
     case Ddl.CreateTable{if_not_exists, name, cols, constraints, strict}:
-      Laws.out_bind_preserves_wf(Ddl.compile_col_defs(cols, st),
-        col_sql => st1 => Compile.out_bind(Ddl.compile_table_constraints(constraints, st1), tc_sql => st2 =>
-          Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2}),
-        Laws.col_defs_preserves_wf(cols, st, h),
-        col_sql => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_table_constraints(constraints, st1),
-          tc_sql => st2 => Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2},
-          Laws.table_constraints_preserves_wf(constraints, st1, h1), tc_sql => st2 => h2 => h2))
-    case Ddl.CreateIndex{unique, if_not_exists, name, table, cols, where_pred}:
-      Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" WHERE ", where_pred, st),
-        where_sql => st1 => Compile.Out{"CREATE " ++ Ddl.render_unique_kw(unique) ++ "INDEX " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " ON " ++ Compile.quote_ident(table) ++ " (" ++ Compile.join_idents(cols) ++ ")" ++ where_sql, st1},
-        Laws.maybe_expr_preserves_wf(" WHERE ", where_pred, st, h), where_sql => st1 => h1 => h1)
+      Laws.out_bind_preserves_wf(Ddl.compile_col_defs(cols, st), col_sql => st1 => Compile.out_bind(Ddl.compile_table_constraints(constraints, st1), tc_sql => st2 => Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2}), Laws.col_defs_preserves_wf(cols, st, h), col_sql => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_table_constraints(constraints, st1), tc_sql => st2 => Compile.Out{"CREATE TABLE " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " (" ++ Compile.join_pair(col_sql, ", ", tc_sql) ++ ")" ++ Ddl.render_strict(strict), st2}, Laws.table_constraints_preserves_wf(constraints, st1, h1), tc_sql => st2 => h2 => h2))
+    case Ddl.CreateIndex{unique, if_not_exists, name, table, keys, where_pred}:
+      Laws.out_bind_preserves_wf(Ddl.compile_index_keys(keys, st), keys_sql => st1 => Compile.out_bind(Compile.compile_maybe_expr(" WHERE ", where_pred, st1), where_sql => st2 => Compile.Out{"CREATE " ++ Ddl.render_unique_kw(unique) ++ "INDEX " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " ON " ++ Compile.quote_ident(table) ++ " (" ++ keys_sql ++ ")" ++ where_sql, st2}), Laws.index_keys_preserves_wf(keys, st, h), keys_sql => st1 => h1 => Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" WHERE ", where_pred, st1), where_sql => st2 => Compile.Out{"CREATE " ++ Ddl.render_unique_kw(unique) ++ "INDEX " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " ON " ++ Compile.quote_ident(table) ++ " (" ++ keys_sql ++ ")" ++ where_sql, st2}, Laws.maybe_expr_preserves_wf(" WHERE ", where_pred, st1, h1), where_sql => st2 => h2 => h2))
+    case Ddl.CreateTrigger{if_not_exists, name, timing, event, table, when_pred, body}:
+      Laws.out_bind_preserves_wf(Compile.compile_maybe_expr(" WHEN ", when_pred, st), when_sql => st1 => Compile.out_bind(Ddl.compile_trigger_body(body, st1), body_sql => st2 => Compile.Out{"CREATE TRIGGER " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " " ++ Ddl.render_trigger_timing(timing) ++ " " ++ Ddl.render_trigger_event(event) ++ " ON " ++ Compile.quote_ident(table) ++ " FOR EACH ROW" ++ when_sql ++ " BEGIN " ++ body_sql ++ " END", st2}), Laws.maybe_expr_preserves_wf(" WHEN ", when_pred, st, h), when_sql => st1 => h1 => Laws.out_bind_preserves_wf(Ddl.compile_trigger_body(body, st1), body_sql => st2 => Compile.Out{"CREATE TRIGGER " ++ Ddl.render_if_not_exists(if_not_exists) ++ Compile.quote_ident(name) ++ " " ++ Ddl.render_trigger_timing(timing) ++ " " ++ Ddl.render_trigger_event(event) ++ " ON " ++ Compile.quote_ident(table) ++ " FOR EACH ROW" ++ when_sql ++ " BEGIN " ++ body_sql ++ " END", st2}, Laws.trigger_body_preserves_wf(body, st1, h1), body_sql => st2 => h2 => h2))
     case Ddl.AlterAddColumn{table, col}:
-      Laws.out_bind_preserves_wf(Ddl.compile_col_def(col, st),
-        col_sql => st1 => Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1},
-        Laws.col_def_preserves_wf(col, st, h), col_sql => st1 => h1 => h1)
+      Laws.out_bind_preserves_wf(Ddl.compile_col_def(col, st), col_sql => st1 => Compile.Out{"ALTER TABLE " ++ Compile.quote_ident(table) ++ " ADD COLUMN " ++ col_sql, st1}, Laws.col_def_preserves_wf(col, st, h), col_sql => st1 => h1 => h1)
     case Ddl.AlterRenameTable{_, _}: h
     case Ddl.AlterRenameColumn{_, _, _}: h
     case Ddl.DropTable{_, _}: h
     case Ddl.DropIndex{_, _}: h
+    case Ddl.DropTrigger{_, _}: h
+
+def Laws.ledger_init_preserves_wf(cfg, st, h):
+  Laws.ddl_preserves_wf(Mig.ledger_init_ddl_for(cfg), st, h)
+
+def Laws.list_applied_preserves_wf(cfg, st, h):
+  Laws.query_preserves_wf(Mig.list_applied_query_for(cfg), st, h)
+
+def Laws.record_migration_preserves_wf(cfg, m, ts, st, h):
+  Laws.query_preserves_wf(Mig.record_migration_query_for(cfg, m, ts), st, h)
 
 def Laws.migration_step_preserves_wf(s, st, h):
   match s:
