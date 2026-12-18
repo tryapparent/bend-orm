@@ -64,6 +64,7 @@ def default_null() -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNull{}}
 def default_text(v: String) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LText{v}}
 def default_nat(v: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNat{v}}
 def default_int(neg: Bool, mag: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LInt{neg, mag}}
+def default_num(digits: String) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LNum{digits}}
 def default_neg(mag: Nat) -> Ddl.ColConstraint: Ddl.CDefault{Ast.LInt{True{}, mag}}
 def references(table: String, col: String) -> Ddl.ColConstraint: Ddl.CReferences{table, col, None{}, None{}}
 def references_on_delete(table: String, col: String, act: Ddl.FkAction) -> Ddl.ColConstraint: Ddl.CReferences{table, col, Some{act}, None{}}
@@ -163,6 +164,12 @@ def create_trigger(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEv
 
 def create_trigger_if_not_exists(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEvent, table: String, when_pred: Maybe<&2, Ast.Expr>, body: List<&2, Ddl.TriggerStmt>) -> Ddl.DdlStmt:
   Ddl.CreateTrigger{True{}, name, timing, event, table, when_pred, body}
+
+def create_trigger_pred(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEvent, table: String, when_pred: Maybe<&2, Ast.Pred>, body: List<&2, Ddl.TriggerStmt>) -> Ddl.DdlStmt:
+  Ddl.CreateTriggerPred{False{}, name, timing, event, table, when_pred, body}
+
+def create_trigger_pred_if_not_exists(name: String, timing: Ddl.TriggerTiming, event: Ddl.TriggerEvent, table: String, when_pred: Maybe<&2, Ast.Pred>, body: List<&2, Ddl.TriggerStmt>) -> Ddl.DdlStmt:
+  Ddl.CreateTriggerPred{True{}, name, timing, event, table, when_pred, body}
 
 def alter_add_column(table: String, col: Ddl.ColDef) -> Ddl.DdlStmt:
   Ddl.AlterAddColumn{table, col}

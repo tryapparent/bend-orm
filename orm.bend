@@ -472,6 +472,52 @@ def returning(q: Ast.Query, cols: List<&2, String>) -> Ast.Query:
     case Ast.QWith{name, cte, body}: Ast.QWith{name, cte, returning(body, cols)}
     case other: other
 
+# Rich SQLite v0.5.0 expressions, subqueries, upserts, and CTEs
+# -------------------------------------------------------------
+
+def param_at(slot: U32) -> Ast.Expr: Ast.EParamAt{slot}
+def lit_num(digits: String) -> Ast.Expr: Ast.ELitNum{digits}
+def lit_val_num(digits: String) -> Ast.Lit: Ast.LNum{digits}
+def is_eq(l: Ast.Expr, r: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpIs{}, l, r}
+def is_not(l: Ast.Expr, r: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpIsNot{}, l, r}
+def not_glob(l: Ast.Expr, r: Ast.Expr) -> Ast.Expr: Ast.EBin{Ast.OpNotGlob{}, l, r}
+def max_agg(e: Ast.Expr) -> Ast.Expr: Ast.EMaxAgg{e}
+def min_agg(e: Ast.Expr) -> Ast.Expr: Ast.EMinAgg{e}
+def substr(e: Ast.Expr, start: Ast.Expr) -> Ast.Expr: Ast.ESubstr{e, start}
+def substr_len(e: Ast.Expr, start: Ast.Expr, len: Ast.Expr) -> Ast.Expr: Ast.ESubstrLen{e, start, len}
+def json_type(e: Ast.Expr) -> Ast.Expr: Ast.EJsonType{e}
+def json_type_path(e: Ast.Expr, path: String) -> Ast.Expr: Ast.EJsonTypePath{e, path}
+def json_array_length(e: Ast.Expr) -> Ast.Expr: Ast.EJsonArrayLength{e}
+def json_group_array(e: Ast.Expr) -> Ast.Expr: Ast.EJsonGroupArray{e}
+def json_obj(inner: Ast.Expr) -> Ast.Expr: Ast.EJsonObj{inner}
+def json_pair1(k: String, v: Ast.Expr) -> Ast.Expr: Ast.EJsonPair1{k, v}
+def json_pair_cons(k: String, v: Ast.Expr, rest: Ast.Expr) -> Ast.Expr: Ast.EJsonPairCons{k, v, rest}
+def changes_e() -> Ast.Expr: Ast.EChanges{}
+def case_opt(cond: Ast.Expr, then_e: Ast.Expr) -> Ast.Expr: Ast.ECaseOpt{cond, then_e}
+def star_e() -> Ast.Expr: Ast.EStar{}
+def asc_expr(e: Ast.Expr) -> Ast.OrderBy: Ast.OrderByExpr{e, Ast.Asc{}}
+def desc_expr(e: Ast.Expr) -> Ast.OrderBy: Ast.OrderByExpr{e, Ast.Desc{}}
+def from_table(name: String) -> Ast.FromSource: Ast.FromTable{name, None{}}
+def from_table_as(name: String, alias: String) -> Ast.FromSource: Ast.FromTable{name, Some{alias}}
+def from_json_each(arg: Ast.Expr, alias: Maybe<&2, String>) -> Ast.FromSource: Ast.FromJsonEach{arg, alias}
+def join_using(table: String, alias: Maybe<&2, String>, cols: List<&2, String>) -> Ast.Join: Ast.JoinUsing{Ast.JoinInner{}, table, alias, cols}
+def left_join_using(table: String, alias: Maybe<&2, String>, cols: List<&2, String>) -> Ast.Join: Ast.JoinUsing{Ast.JoinLeft{}, table, alias, cols}
+def set_sub(col: String, sub: Ast.SubQuery1) -> Ast.Assign: Ast.AssignSub{col, sub}
+def pred_not(p: Ast.Pred) -> Ast.Pred: Ast.PNot{p}
+def pred_sub_expr(e: Ast.SubExpr) -> Ast.Pred: Ast.PSubExpr{e}
+def pred_exists2(sub: Ast.SubQuery2) -> Ast.Pred: Ast.PExists2{sub}
+def pred_not_exists2(sub: Ast.SubQuery2) -> Ast.Pred: Ast.PNotExists2{sub}
+def pred_in_sub(e: Ast.Expr, sub: Ast.SubQuery) -> Ast.Pred: Ast.PInSub{e, sub}
+def pred_in_sub2(e: Ast.Expr, sub: Ast.SubQuery2) -> Ast.Pred: Ast.PInSub2{e, sub}
+def pred_not_in_sub2(e: Ast.Expr, sub: Ast.SubQuery2) -> Ast.Pred: Ast.PNotInSub2{e, sub}
+def do_update_set_where(target: List<&2, String>, sets: List<&2, Ast.Assign>, set_where: Ast.Pred) -> Ast.Conflict: Ast.DoUpdateSetWhere{target, sets, set_where}
+def with_query(name: String, cte: Ast.Query, body: Ast.Query) -> Ast.Query: Ast.QWithQuery{name, cte, body}
+def with_next(name: String, cte: Ast.Query, body: Ast.Query) -> Ast.Query: Ast.QWithNext{name, cte, body}
+def select_exists(q: Ast.Query, alias: Maybe<&2, String>) -> Ast.Query: Ast.QSelectExists{q, alias}
+def insert_query(table: String, cols: List<&2, String>, source: Ast.Query, conflict: Ast.Conflict, ret: List<&2, Ast.SelectItem>) -> Ast.Query: Ast.QInsertQuery{table, cols, source, conflict, ret}
+def insert_vals_ret(table: String, cols: List<&2, String>, exprs: List<&2, Ast.Expr>, conflict: Ast.Conflict, ret: List<&2, Ast.SelectItem>) -> Ast.Query: Ast.QInsertValsRet{table, cols, exprs, conflict, ret}
+def update_ex(table: String, alias: Maybe<&2, String>, sets: List<&2, Ast.Assign>, filter: Maybe<&2, Ast.Pred>, ret: List<&2, Ast.SelectItem>) -> Ast.Query: Ast.QUpdateEx{table, alias, sets, filter, ret}
+
 # Compilation
 # -----------
 
