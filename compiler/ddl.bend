@@ -106,6 +106,15 @@ type DdlStmt is Data:
     when_pred: Maybe<&2, Ast.Expr>,
     body: List<&2, TriggerStmt>
   }
+  CreateTriggerPred{
+    if_not_exists: Bool,
+    name: String,
+    timing: TriggerTiming,
+    event: TriggerEvent,
+    table: String,
+    when_pred: Maybe<&2, Ast.Pred>,
+    body: List<&2, TriggerStmt>
+  }
   AlterAddColumn{
     table: String,
     col: ColDef
@@ -322,6 +331,18 @@ def compile_ddl_st(d: DdlStmt, st: Compile.St) -> Compile.Out:
           }))
     case CreateTrigger{if_not_exists, name, timing, event, table, when_pred, body}:
       Compile.out_bind(Compile.compile_maybe_expr(" WHEN ", when_pred, st), when_sql => st1 =>
+        Compile.out_bind(compile_trigger_body(body, st1), body_sql => st2 =>
+          Compile.Out{
+            "CREATE TRIGGER " ++ render_if_not_exists(if_not_exists)
+              ++ Compile.quote_ident(name) ++ " "
+              ++ render_trigger_timing(timing) ++ " "
+              ++ render_trigger_event(event) ++ " ON "
+              ++ Compile.quote_ident(table) ++ " FOR EACH ROW"
+              ++ when_sql ++ " BEGIN " ++ body_sql ++ " END",
+            st2
+          }))
+    case CreateTriggerPred{if_not_exists, name, timing, event, table, when_pred, body}:
+      Compile.out_bind(Compile.compile_maybe_pred(" WHEN ", when_pred, st), when_sql => st1 =>
         Compile.out_bind(compile_trigger_body(body, st1), body_sql => st2 =>
           Compile.Out{
             "CREATE TRIGGER " ++ render_if_not_exists(if_not_exists)
