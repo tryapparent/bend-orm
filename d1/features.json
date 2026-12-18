@@ -19,7 +19,7 @@
       "id": "d1-http-client",
       "name": "Native HTTP D1 batch gateway transport",
       "entryPoint": "Execute queries against D1 batch gateways via d1.bend / d1/client.bend.",
-      "expectedResult": "Native binary posts batches over HTTP, executes 30 real SQLite statements, and decodes typed rows end-to-end.",
+      "expectedResult": "Native binary posts batches over HTTP, executes live SQLite statements, and supports configurable migrations_table, Wrangler-compatible no-checksum ledger takeover, and custom filename separators.",
       "verification": "d1/enablement/verification.json#d1-http-client"
     }
   ]

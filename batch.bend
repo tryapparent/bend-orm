@@ -16,4 +16,5 @@ def encode_ddl_batch(ds: List<&2, Ddl.DdlStmt>) -> String: B.encode_ddl_batch(ds
 def encode_migration_batch(m: Mig.Migration) -> String: B.encode_migration_batch(m)
 def encode_migrations_batch(ms: List<&2, Mig.Migration>) -> String: B.encode_migrations_batch(ms)
 def encode_migration_manifest(ms: List<&2, Mig.Migration>) -> String: B.encode_migration_manifest(ms)
+def encode_migration_manifest_with_sep(sep: String, ms: List<&2, Mig.Migration>) -> String: B.encode_migration_manifest_with_sep(sep, ms)
 def encode_diff_plan_json(fn_name: String, +plan: Diff.DiffPlan) -> String: B.encode_diff_plan_json(fn_name, plan)
