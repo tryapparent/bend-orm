@@ -153,7 +153,29 @@ export async function runDdlAndJsHostVerification(loadBendPolicy) {
     assert.match(flipSql, /DROP INDEX IF EXISTS "idx_events_created"/);
     assert.match(flipSql, /CREATE INDEX IF NOT EXISTS "idx_events_created" ON "events" \("created_ms" DESC\)/);
 
-    console.log("  [ddl]   4 migrations, table-rebuild CHECK widening, triggers (RAISE + NEW/OLD), DESC/json_extract indexes & JS-host {sql,params} verified against live SQLite");
+    // 11. Verify v0.5.0 rich SQLite AST (ELitNum, json_type/array_length, AssignSub, json_each, WHEN EXISTS + CTE, DoUpdateSetWhere + RETURNING AS, chained QWithQuery/QWithNext, QSelectExists, QSelectFrom + json_group_array/json_object)
+    const v5db = new DatabaseSync(":memory:");
+    try {
+      v5db.exec(host.v05_schema_sql());
+      const up = v5db.prepare(host.v05_upsert_repo_sql());
+      assert.deepEqual({ ...up.get("r1", "alice") }, { repoId: "r1", owner: "alice" });
+      assert.deepEqual({ ...up.get("r2", "bob") }, { repoId: "r2", owner: "bob" });
+      assert.equal(up.get("r1", "mallory"), undefined); // WHERE repos.owner = excluded.owner blocks hijack
+      v5db.prepare("INSERT INTO revocations (id, rev, repo_ids) VALUES (?, ?, ?)").run("rev-1", 9007199254740991, '["r1"]');
+      assert.equal(v5db.prepare("SELECT seq FROM revocations WHERE id = 'rev-1'").get().seq, 1);
+      assert.equal(v5db.prepare("SELECT enabled FROM repos WHERE repo_id = 'r1'").get().enabled, 0);
+      assert.equal(v5db.prepare("SELECT enabled FROM repos WHERE repo_id = 'r2'").get().enabled, 1);
+      v5db.prepare("INSERT INTO retired (wf_id) VALUES (?)").run("wf-9");
+      assert.throws(() => v5db.prepare("INSERT INTO intents (attempt_id) VALUES (?)").run("wf-9-12"), /retired workflow/);
+      v5db.prepare("INSERT INTO intents (attempt_id) VALUES (?)").run("wf-10-1");
+      assert.equal(v5db.prepare(host.v05_cte_exists_sql()).get("alice").hasEnabled, 1);
+      const agg = JSON.parse(v5db.prepare(host.v05_json_agg_sql()).get().items);
+      assert.deepEqual(agg, [{ id: "r1", en: 0 }, { id: "r2", en: 1 }]);
+    } finally {
+      v5db.close();
+    }
+
+    console.log("  [ddl]   4 migrations, table-rebuild CHECK widening, triggers (RAISE + NEW/OLD + WHEN EXISTS/CTE), DESC/json_extract indexes, v0.5.0 rich SQLite AST & JS-host {sql,params} verified against live SQLite");
   } finally {
     db.close();
   }

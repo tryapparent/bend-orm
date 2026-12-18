@@ -363,3 +363,66 @@ def diff_index_dir_change_sql() -> String:
     Schema.table_spec("events", cols, Nil{}, [Schema.key_index_spec("idx_events_created", [Ddl.ix_col_desc("created_ms")])])
   ])
   Ddl.diff_sql_preview(Ddl.diff_schema(s1, s2, Nil{}, "0002", "flip_index_dir"))
+
+def v05_schema_sql() -> String:
+  t_rev = Ddl.create_table_strict_if_not_exists("revocations", [
+    Ddl.text_col("id", [Ddl.primary_key(), Ddl.not_null()]),
+    Ddl.int_col("seq", [Ddl.not_null(), Ddl.default_num("0")]),
+    Ddl.int_col("rev", [Ddl.not_null(), Ddl.check(Orm.between(Orm.col("rev"), Orm.lit_num("0"), Orm.lit_num("9007199254740991")))]),
+    Ddl.text_col("repo_ids", [Ddl.check(Orm.or_e(Orm.is_null(Orm.col("repo_ids")), Orm.and_e(Orm.eq(Orm.json_type(Orm.col("repo_ids")), Orm.lit_text("array")), Orm.between(Orm.json_array_length(Orm.col("repo_ids")), Orm.lit_nat(1n), Orm.lit_nat(100n)))))])
+  ], Nil{})
+  t_repos = Ddl.create_table_strict_if_not_exists("repos", [
+    Ddl.text_col("repo_id", [Ddl.primary_key(), Ddl.not_null()]),
+    Ddl.text_col("owner", [Ddl.not_null()]),
+    Ddl.int_col("enabled", [Ddl.not_null(), Ddl.default_nat(1n)])
+  ], Nil{})
+  t_ret = Ddl.create_table_strict_if_not_exists("retired", [
+    Ddl.text_col("wf_id", [Ddl.primary_key(), Ddl.not_null()])
+  ], Nil{})
+  t_intents = Ddl.create_table_strict_if_not_exists("intents", [
+    Ddl.text_col("attempt_id", [Ddl.primary_key(), Ddl.not_null()])
+  ], Nil{})
+  trg_seq = Ddl.create_trigger_if_not_exists(
+    "trg_rev_seq", Ddl.trig_after(), Ddl.trig_insert(), "revocations", None{},
+    [Ddl.trig_query(Orm.with_where(
+      Orm.update("revocations", [Orm.set_sub("seq", Ast.SubQuery1{False{}, Some{Orm.from_table("revocations")}, Nil{}, [Orm.sel_expr(Orm.add(Orm.max_agg(Orm.col("seq")), Orm.lit_nat(1n)))], None{}, Nil{}, None{}, Nil{}, None{}})]),
+      Orm.eq(Orm.col("id"), Orm.new_col("id"))
+    ))]
+  )
+  trg_dis = Ddl.create_trigger_if_not_exists(
+    "trg_rev_disable", Ddl.trig_after(), Ddl.trig_insert(), "revocations", None{},
+    [Ddl.trig_query(Orm.with_pred(
+      Orm.update("repos", [Orm.set("enabled", Orm.lit_nat(0n))]),
+      Orm.pred_in_sub2(Orm.col("repo_id"), Ast.SubQuery2{False{}, Nil{}, Some{Orm.from_json_each(Orm.new_col("repo_ids"), None{})}, Nil{}, [Orm.sel("value")], None{}, Nil{}, None{}, Nil{}, None{}})
+    ))]
+  )
+  cte1 : Ast.SubCte = Ast.SubCte{"r", Ast.SubQuery1{False{}, Some{Orm.from_table("retired")}, Nil{}, [Orm.sel_expr_as(Orm.substr(Orm.new_col("attempt_id"), Orm.add(Orm.length(Orm.col("wf_id")), Orm.lit_nat(2n))), "suffix")], Some{Orm.eq(Orm.substr_len(Orm.new_col("attempt_id"), Orm.lit_nat(1n), Orm.add(Orm.length(Orm.col("wf_id")), Orm.lit_nat(1n))), Orm.concat(Orm.col("wf_id"), Orm.lit_text("-")))}, Nil{}, None{}, Nil{}, None{}}}
+  trg_ret = Ddl.create_trigger_pred_if_not_exists(
+    "trg_block_retired", Ddl.trig_before(), Ddl.trig_insert(), "intents",
+    Some{Orm.pred_exists2(Ast.SubQuery2{False{}, [cte1], Some{Orm.from_table("r")}, Nil{}, [Orm.sel_expr(Orm.lit_nat(1n))], Some{Ast.SpExpr{Orm.not_glob(Orm.col("suffix"), Orm.lit_text("*[^0-9]*"))}}, Nil{}, None{}, Nil{}, None{}})},
+    [Ddl.trig_raise_abort("retired workflow")]
+  )
+  Ddl.render_migration_sql(Ddl.migration("0001", "v05", [
+    Ddl.step_ddl(t_rev), Ddl.step_ddl(t_repos), Ddl.step_ddl(t_ret), Ddl.step_ddl(t_intents),
+    Ddl.step_ddl(trg_seq), Ddl.step_ddl(trg_dis), Ddl.step_ddl(trg_ret)
+  ]))
+
+def v05_upsert_repo_sql() -> String:
+  Orm.stmt_sql(Orm.compile(Orm.insert_vals_ret(
+    "repos", ["repo_id", "owner", "enabled"], [Orm.param_at(1), Orm.param_at(2), Orm.lit_nat(1n)],
+    Orm.do_update_set_where(["repo_id"], [Orm.set("enabled", Orm.lit_nat(1n))], Orm.pred(Orm.eq(Orm.qual("repos", "owner"), Orm.excluded("owner")))),
+    [Orm.sel_as("repo_id", "repoId"), Orm.sel_as("owner", "owner")]
+  )))
+
+def v05_cte_exists_sql() -> String:
+  q1 = Orm.with_where(Orm.select("repos", ["repo_id"]), Orm.is_not(Orm.col("owner"), Orm.param_at(1)))
+  q2 = Orm.with_where(Orm.select("repos", ["repo_id"]), Orm.eq(Orm.col("enabled"), Orm.lit_nat(1n)))
+  Orm.stmt_sql(Orm.compile(Orm.with_query("a", q1, Orm.with_next("b", q2, Orm.select_exists(Orm.select("b", ["repo_id"]), Some{"hasEnabled"})))))
+
+def v05_json_agg_sql() -> String:
+  inner = Orm.with_order(Orm.select("repos", ["repo_id", "enabled"]), [Orm.asc("repo_id")])
+  Orm.stmt_sql(Orm.compile(Ast.QSelectFrom{
+    inner, None{}, Nil{},
+    [Ast.RichSel{Ast.SeJsonGroupArray{Ast.SeJsonObj{Ast.SeJsonPairCons{"id", Ast.SeExpr{Orm.col("repo_id")}, Ast.SeJsonPair1{"en", Ast.SeExpr{Orm.col("enabled")}}}}}, Some{"items"}}],
+    None{}, Nil{}, None{}, Nil{}, None{}
+  }))
