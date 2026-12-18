@@ -192,6 +192,21 @@ def partial_index_spec(name: String, cols: List<&2, String>, where_pred: Ast.Exp
 def partial_unique_index_spec(name: String, cols: List<&2, String>, where_pred: Ast.Expr) -> Spec.IndexSpec:
   Spec.partial_unique_index(name, cols, where_pred)
 
+def key_index_spec(name: String, keys: List<&2, DdlT.IndexKey>) -> Spec.IndexSpec:
+  Spec.key_index(name, keys)
+
+def unique_key_index_spec(name: String, keys: List<&2, DdlT.IndexKey>) -> Spec.IndexSpec:
+  Spec.unique_key_index(name, keys)
+
+def partial_key_index_spec(name: String, keys: List<&2, DdlT.IndexKey>, where_pred: Ast.Expr) -> Spec.IndexSpec:
+  Spec.partial_key_index(name, keys, where_pred)
+
+def partial_unique_key_index_spec(name: String, keys: List<&2, DdlT.IndexKey>, where_pred: Ast.Expr) -> Spec.IndexSpec:
+  Spec.partial_unique_key_index(name, keys, where_pred)
+
+def trigger_spec(name: String, timing: DdlT.TriggerTiming, event: DdlT.TriggerEvent, when_pred: Maybe<&2, Ast.Expr>, body: List<&2, DdlT.TriggerStmt>) -> Spec.TriggerSpec:
+  Spec.trigger_spec(name, timing, event, when_pred, body)
+
 def table_spec(
   name: String,
   cols: List<&2, Spec.ColSpec>,
@@ -222,6 +237,15 @@ def table_spec_to_index_ddls(+if_not_exists: Bool, ts: Spec.TableSpec) -> List<&
 
 def table_spec_to_ddls(+if_not_exists: Bool, ts: Spec.TableSpec) -> List<&2, DdlT.DdlStmt>:
   Spec.table_to_ddls(if_not_exists, ts)
+
+def trigger_spec_to_ddl(if_not_exists: Bool, table_name: String, tr: Spec.TriggerSpec) -> DdlT.DdlStmt:
+  Spec.trigger_to_create_ddl(if_not_exists, table_name, tr)
+
+def triggers_to_create_ddls(+if_not_exists: Bool, +table_name: String, trs: List<&2, Spec.TriggerSpec>) -> List<&2, DdlT.DdlStmt>:
+  Spec.triggers_to_create_ddls(if_not_exists, table_name, trs)
+
+def table_spec_to_ddls_with_triggers(+if_not_exists: Bool, +ts: Spec.TableSpec, trs: List<&2, Spec.TriggerSpec>) -> List<&2, DdlT.DdlStmt>:
+  Spec.table_to_ddls_with_triggers(if_not_exists, ts, trs)
 
 def schema_spec_to_ddls(+if_not_exists: Bool, s: Spec.SchemaSpec) -> List<&2, DdlT.DdlStmt>:
   Spec.schema_to_ddls(if_not_exists, s)

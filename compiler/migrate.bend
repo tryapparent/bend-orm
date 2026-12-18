@@ -40,11 +40,18 @@ def migration_steps(m: Migration) -> List<&2, MigrationStep>:
   match m:
     case Migration{_, _, steps}: steps
 
-# Standard Wrangler d1_migrations filename: "<version>_<name>.sql".
-def filename(m: Migration) -> String:
+# Standard Wrangler d1_migrations filename: "<version>_<name>.sql",
+# plus configurable separator (e.g. "-" -> "0001-credit-ledger.sql").
+def filename_with_sep(sep: String, m: Migration) -> String:
   match m:
     case Migration{version, name, _}:
-      version ++ "_" ++ name ++ ".sql"
+      version ++ sep ++ name ++ ".sql"
+
+def filename(m: Migration) -> String:
+  filename_with_sep("_", m)
+
+def filename_hyphen(m: Migration) -> String:
+  filename_with_sep("-", m)
 
 def compile_step_st(s: MigrationStep, st: Compile.St) -> Compile.Out:
   match s:
@@ -328,3 +335,167 @@ def list_applied_checksums_query() -> Ast.Query:
       None{}
     }
   }
+
+# Parameterized migration ledger configuration (custom table names,
+# Wrangler-compatible no-checksum ledger mode, and filename separators).
+
+type LedgerMode is Data:
+  LedgerChecksum{}
+  LedgerWrangler{}
+
+type MigrationConfig is Data:
+  MigrationConfig{
+    table: String,
+    mode: LedgerMode,
+    filename_sep: String
+  }
+
+def migration_config(table: String, mode: LedgerMode, filename_sep: String) -> MigrationConfig:
+  MigrationConfig{table, mode, filename_sep}
+
+def default_migration_config() -> MigrationConfig:
+  MigrationConfig{"d1_migrations", LedgerChecksum{}, "_"}
+
+def wrangler_migration_config() -> MigrationConfig:
+  MigrationConfig{"d1_migrations", LedgerWrangler{}, "_"}
+
+def wrangler_hyphen_config() -> MigrationConfig:
+  MigrationConfig{"d1_migrations", LedgerWrangler{}, "-"}
+
+def migration_config_table(table: String) -> MigrationConfig:
+  MigrationConfig{table, LedgerChecksum{}, "_"}
+
+def wrangler_config_for(table: String, filename_sep: String) -> MigrationConfig:
+  MigrationConfig{table, LedgerWrangler{}, filename_sep}
+
+def config_table(cfg: MigrationConfig) -> String:
+  match cfg:
+    case MigrationConfig{table, _, _}: table
+
+def config_mode(cfg: MigrationConfig) -> LedgerMode:
+  match cfg:
+    case MigrationConfig{_, mode, _}: mode
+
+def config_filename_sep(cfg: MigrationConfig) -> String:
+  match cfg:
+    case MigrationConfig{_, _, sep}: sep
+
+def config_filename(cfg: MigrationConfig, m: Migration) -> String:
+  match cfg:
+    case MigrationConfig{_, _, sep}:
+      filename_with_sep(sep, m)
+
+def migrations_table_ddl(table: String) -> Ddl.DdlStmt:
+  Ddl.CreateTable{
+    True{},
+    table,
+    [
+      Ddl.ColDef{"name", Ddl.TText{}, [Ddl.CPrimaryKey{}, Ddl.CNotNull{}]},
+      Ddl.ColDef{"applied_at", Ddl.TText{}, [Ddl.CNotNull{}]}
+    ],
+    Nil{},
+    True{}
+  }
+
+def wrangler_migrations_table_ddl(table: String) -> Ddl.DdlStmt:
+  Ddl.CreateTable{
+    True{},
+    table,
+    [
+      Ddl.ColDef{"id", Ddl.TInteger{}, [Ddl.CPrimaryKeyAutoincrement{}]},
+      Ddl.ColDef{"name", Ddl.TText{}, [Ddl.CUnique{}]},
+      Ddl.ColDef{"applied_at", Ddl.TText{}, [Ddl.CNotNull{}]}
+    ],
+    Nil{},
+    False{}
+  }
+
+def migrations_ledger_table_ddl(table: String) -> Ddl.DdlStmt:
+  Ddl.CreateTable{
+    True{},
+    table,
+    [
+      Ddl.ColDef{"name", Ddl.TText{}, [Ddl.CPrimaryKey{}, Ddl.CNotNull{}]},
+      Ddl.ColDef{"checksum", Ddl.TText{}, [Ddl.CNotNull{}]},
+      Ddl.ColDef{"applied_at", Ddl.TText{}, [Ddl.CNotNull{}]}
+    ],
+    Nil{},
+    True{}
+  }
+
+def record_migration_in_table(table: String, fname: String, applied_at: String) -> Ast.Query:
+  Ast.QInsert{
+    table,
+    ["name", "applied_at"],
+    Ast.InsValues{[Ast.EParam{Ast.VText{fname}}, Ast.EParam{Ast.VText{applied_at}}]},
+    Ast.DoNothing{["name"]},
+    Nil{}
+  }
+
+def record_migration_checksum_in_table(table: String, fname: String, checksum: String, applied_at: String) -> Ast.Query:
+  Ast.QInsert{
+    table,
+    ["name", "checksum", "applied_at"],
+    Ast.InsValues{[
+      Ast.EParam{Ast.VText{fname}},
+      Ast.EParam{Ast.VText{checksum}},
+      Ast.EParam{Ast.VText{applied_at}}
+    ]},
+    Ast.DoNothing{["name"]},
+    Nil{}
+  }
+
+def list_applied_migrations_in_table(table: String) -> Ast.Query:
+  Ast.QSelect{
+    Ast.SelectQuery{
+      False{},
+      Some{table},
+      Nil{},
+      [Ast.SelItem{Ast.ECol{"name"}, None{}}, Ast.SelItem{Ast.ECol{"applied_at"}, None{}}],
+      None{},
+      [Ast.OrderBy{"name", Ast.Asc{}}],
+      None{},
+      None{}
+    }
+  }
+
+def list_applied_checksums_in_table(table: String) -> Ast.Query:
+  Ast.QSelect{
+    Ast.SelectQuery{
+      False{},
+      Some{table},
+      Nil{},
+      [
+        Ast.SelItem{Ast.ECol{"name"}, None{}},
+        Ast.SelItem{Ast.ECol{"checksum"}, None{}},
+        Ast.SelItem{Ast.ECol{"applied_at"}, None{}}
+      ],
+      None{},
+      [Ast.OrderBy{"name", Ast.Asc{}}],
+      None{},
+      None{}
+    }
+  }
+
+def ledger_init_ddl_for(cfg: MigrationConfig) -> Ddl.DdlStmt:
+  match cfg:
+    case MigrationConfig{table, mode, _}:
+      match mode:
+        case LedgerChecksum{}: migrations_ledger_table_ddl(table)
+        case LedgerWrangler{}: wrangler_migrations_table_ddl(table)
+
+def list_applied_query_for(cfg: MigrationConfig) -> Ast.Query:
+  match cfg:
+    case MigrationConfig{table, mode, _}:
+      match mode:
+        case LedgerChecksum{}: list_applied_checksums_in_table(table)
+        case LedgerWrangler{}: list_applied_migrations_in_table(table)
+
+def record_migration_query_for(cfg: MigrationConfig, +m: Migration, applied_at: String) -> Ast.Query:
+  match cfg:
+    case MigrationConfig{table, mode, sep}:
+      match mode:
+        case LedgerChecksum{}:
+          record_migration_checksum_in_table(table, filename_with_sep(sep, m), migration_checksum(m), applied_at)
+        case LedgerWrangler{}:
+          record_migration_in_table(table, filename_with_sep(sep, m), applied_at)

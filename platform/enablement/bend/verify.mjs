@@ -17,7 +17,12 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { runDdlAndJsHostVerification, runSpecAndDiffVerification } from "./verify_ddl.mjs";
+import {
+  runDdlAndJsHostVerification,
+  runSpecAndDiffVerification,
+  seedWranglerTakeoverTables,
+  verifyWranglerTakeoverAndCustomLedger,
+} from "./verify_ddl.mjs";
 
 const execFileAsync = promisify(execFile);
 export const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -376,6 +381,7 @@ function setupSqlite() {
 
 async function runLiveSqliteIntegration(binPath) {
   const db = setupSqlite();
+  seedWranglerTakeoverTables(db);
   const executedSql = [];
 
   const server = http.createServer(async (req, res) => {
@@ -483,7 +489,8 @@ async function runLiveSqliteIntegration(binPath) {
     assert.equal(ap.created_ms, 12345);
     assert.equal(ap.updated_ms, 12345);
 
-    assert.equal(executedSql.length, 30);
+    verifyWranglerTakeoverAndCustomLedger(db, stdout);
+    assert.equal(executedSql.length, 42);
     console.log(`  [sql]   all ${executedSql.length} generated SQLite statements verified against live SQLite`);
   } finally {
     server.close();

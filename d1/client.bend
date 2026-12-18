@@ -231,9 +231,22 @@ def after_apply_one(fname: String, r: Result<&2, &2, String, Decode.BatchRespons
         case Decode.BatchErr{e}: IO.pure(Result<&2, &2, String, MigrateReport>, Fail{e})
         case Decode.BatchOk{_}: cont(Con{fname, applied_acc})
 
-def run_one_migration(
+def check_applied_mode(
+  mode: Mig.LedgerMode,
+  fname: String,
+  +stored: String,
+  +csum: String,
+  rest_run: IO(Result<&2, &2, String, MigrateReport>)
+) -> IO(Result<&2, &2, String, MigrateReport>):
+  match mode:
+    case Mig.LedgerWrangler{}: rest_run
+    case Mig.LedgerChecksum{}:
+      check_drift(String.eq(stored, csum), fname, stored, csum, rest_run)
+
+def run_one_migration_with(
   found: Maybe<&2, String>,
   +cfg: D1Config,
+  +mcfg: Mig.MigrationConfig,
   +m: Mig.Migration,
   +applied_at: String,
   applied_acc: List<&2, String>,
@@ -242,19 +255,20 @@ def run_one_migration(
 ) -> IO(Result<&2, &2, String, MigrateReport>):
   match found:
     case Some{+stored}:
-      +fname : String = Mig.filename(m)
+      +fname : String = Mig.config_filename(mcfg, m)
       +csum : String = Mig.migration_checksum(m)
-      check_drift(String.eq(stored, csum), fname, stored, csum, cont(applied_acc, Con{fname, skipped_acc}))
+      check_applied_mode(Mig.config_mode(mcfg), fname, stored, csum, cont(applied_acc, Con{fname, skipped_acc}))
     case None{}:
-      +fname : String = Mig.filename(m)
-      steps_with_rec : List<&2, Mig.MigrationStep> = List.append(&2, Mig.MigrationStep, Mig.migration_steps(m), [Mig.MStepQuery{Mig.record_migration_checksum_query(m, applied_at)}])
+      +fname : String = Mig.config_filename(mcfg, m)
+      steps_with_rec : List<&2, Mig.MigrationStep> = List.append(&2, Mig.MigrationStep, Mig.migration_steps(m), [Mig.MStepQuery{Mig.record_migration_query_for(mcfg, m, applied_at)}])
       payload : String = Batch.encode_stmts(Mig.par_compile_steps(steps_with_rec))
       do IO<Result<&2, &2, String, MigrateReport>>:
         r : Result<&2, &2, String, Decode.BatchResponse> <- exec_payload_cfg(cfg, payload)
         after_apply_one(fname, r, next_app => cont(next_app, skipped_acc), applied_acc)
 
-def run_migrations_loop(
+def run_migrations_loop_with(
   +cfg: D1Config,
+  +mcfg: Mig.MigrationConfig,
   +ledger: List<&2, AppliedEntry>,
   ms: List<&2, Mig.Migration>,
   +applied_at: String,
@@ -265,17 +279,24 @@ def run_migrations_loop(
     case Nil{}:
       IO.pure(Result<&2, &2, String, MigrateReport>, Done{MigrateReport{List.reverse(&2, String, applied_acc), List.reverse(&2, String, skipped_acc)}})
     case Con{+m, rest}:
-      run_one_migration(
-        find_applied_checksum(ledger, Mig.filename(m)),
+      run_one_migration_with(
+        find_applied_checksum(ledger, Mig.config_filename(mcfg, m)),
         cfg,
+        mcfg,
         m,
         applied_at,
         applied_acc,
         skipped_acc,
-        next_app => next_skip => run_migrations_loop(cfg, ledger, rest, applied_at, next_app, next_skip)
+        next_app => next_skip => run_migrations_loop_with(cfg, mcfg, ledger, rest, applied_at, next_app, next_skip)
       )
 
-def after_ledger_init(+cfg: D1Config, ms: List<&2, Mig.Migration>, +applied_at: String, r: Result<&2, &2, String, Decode.BatchResponse>) -> IO(Result<&2, &2, String, MigrateReport>):
+def after_ledger_init_with(
+  +cfg: D1Config,
+  +mcfg: Mig.MigrationConfig,
+  ms: List<&2, Mig.Migration>,
+  +applied_at: String,
+  r: Result<&2, &2, String, Decode.BatchResponse>
+) -> IO(Result<&2, &2, String, MigrateReport>):
   match r:
     case Fail{e}: IO.pure(Result<&2, &2, String, MigrateReport>, Fail{e})
     case Done{resp}:
@@ -283,16 +304,30 @@ def after_ledger_init(+cfg: D1Config, ms: List<&2, Mig.Migration>, +applied_at: 
         case Decode.BatchErr{e}: IO.pure(Result<&2, &2, String, MigrateReport>, Fail{e})
         case Decode.BatchOk{sets}:
           ledger : List<&2, AppliedEntry> = rows_to_applied(Decode.result_rows(Decode.BatchOk{sets}, 1n))
-          run_migrations_loop(cfg, ledger, ms, applied_at, Nil{}, Nil{})
+          run_migrations_loop_with(cfg, mcfg, ledger, ms, applied_at, Nil{}, Nil{})
 
-def apply_pending_migrations_cfg(+cfg: D1Config, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
+def apply_pending_migrations_with(
+  +cfg: D1Config,
+  +mcfg: Mig.MigrationConfig,
+  ms: List<&2, Mig.Migration>,
+  +applied_at: String
+) -> IO(Result<&2, &2, String, MigrateReport>):
   init_steps : List<&2, Mig.MigrationStep> = [
-    Mig.MStepDdl{Mig.d1_migrations_ledger_table()},
-    Mig.MStepQuery{Mig.list_applied_checksums_query()}
+    Mig.MStepDdl{Mig.ledger_init_ddl_for(mcfg)},
+    Mig.MStepQuery{Mig.list_applied_query_for(mcfg)}
   ]
   do IO<Result<&2, &2, String, MigrateReport>>:
     r : Result<&2, &2, String, Decode.BatchResponse> <- exec_payload_cfg(cfg, Batch.encode_stmts(Mig.par_compile_steps(init_steps)))
-    after_ledger_init(cfg, ms, applied_at, r)
+    after_ledger_init_with(cfg, mcfg, ms, applied_at, r)
+
+def apply_pending_migrations_in_table(+cfg: D1Config, table: String, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
+  apply_pending_migrations_with(cfg, Mig.migration_config_table(table), ms, applied_at)
+
+def apply_pending_migrations_wrangler(+cfg: D1Config, table: String, filename_sep: String, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
+  apply_pending_migrations_with(cfg, Mig.wrangler_config_for(table, filename_sep), ms, applied_at)
+
+def apply_pending_migrations_cfg(+cfg: D1Config, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
+  apply_pending_migrations_with(cfg, Mig.default_migration_config(), ms, applied_at)
 
 def apply_pending_migrations_at(url: String, ms: List<&2, Mig.Migration>, +applied_at: String) -> IO(Result<&2, &2, String, MigrateReport>):
   apply_pending_migrations_cfg(config(url), ms, applied_at)

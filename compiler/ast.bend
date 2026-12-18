@@ -51,6 +51,12 @@ type JoinKind is Data:
   JoinInner{}
   JoinLeft{}
 
+type RaiseAction is Data:
+  RaiseIgnore{}
+  RaiseRollback{msg: String}
+  RaiseAbort{msg: String}
+  RaiseFail{msg: String}
+
 # Scalar and aggregate SQL expressions. Direct structural recursion (no
 # nested Expr lists or mutual cycles) keeps compilation fast and proofs simple.
 type Expr is Data:
@@ -58,6 +64,9 @@ type Expr is Data:
   ECol{name: String}
   EQual{table: String, col: String}
   EExcluded{col: String}
+  ENew{col: String}
+  EOld{col: String}
+  ERaise{action: RaiseAction}
   ELitNull{}
   ELitText{value: String}
   ELitNat{value: Nat}

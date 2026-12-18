@@ -31,8 +31,17 @@ type IndexSpec is Data:
   IndexSpec{
     name: String,
     unique: Bool,
-    cols: List<&2, String>,
+    keys: List<&2, Ddl.IndexKey>,
     where_pred: Maybe<&2, Ast.Expr>
+  }
+
+type TriggerSpec is Data:
+  TriggerSpec{
+    name: String,
+    timing: Ddl.TriggerTiming,
+    event: Ddl.TriggerEvent,
+    when_pred: Maybe<&2, Ast.Expr>,
+    body: List<&2, Ddl.TriggerStmt>
   }
 
 type TableSpec is Data:
@@ -77,16 +86,37 @@ def blob_col(name: String, constraints: List<&2, Ddl.ColConstraint>) -> ColSpec:
   ColSpec{name, KBlob{}, constraints}
 
 def index(name: String, cols: List<&2, String>) -> IndexSpec:
-  IndexSpec{name, False{}, cols, None{}}
+  IndexSpec{name, False{}, Ddl.cols_to_index_keys(cols), None{}}
 
 def unique_index(name: String, cols: List<&2, String>) -> IndexSpec:
-  IndexSpec{name, True{}, cols, None{}}
+  IndexSpec{name, True{}, Ddl.cols_to_index_keys(cols), None{}}
 
 def partial_index(name: String, cols: List<&2, String>, where_pred: Ast.Expr) -> IndexSpec:
-  IndexSpec{name, False{}, cols, Some{where_pred}}
+  IndexSpec{name, False{}, Ddl.cols_to_index_keys(cols), Some{where_pred}}
 
 def partial_unique_index(name: String, cols: List<&2, String>, where_pred: Ast.Expr) -> IndexSpec:
-  IndexSpec{name, True{}, cols, Some{where_pred}}
+  IndexSpec{name, True{}, Ddl.cols_to_index_keys(cols), Some{where_pred}}
+
+def key_index(name: String, keys: List<&2, Ddl.IndexKey>) -> IndexSpec:
+  IndexSpec{name, False{}, keys, None{}}
+
+def unique_key_index(name: String, keys: List<&2, Ddl.IndexKey>) -> IndexSpec:
+  IndexSpec{name, True{}, keys, None{}}
+
+def partial_key_index(name: String, keys: List<&2, Ddl.IndexKey>, where_pred: Ast.Expr) -> IndexSpec:
+  IndexSpec{name, False{}, keys, Some{where_pred}}
+
+def partial_unique_key_index(name: String, keys: List<&2, Ddl.IndexKey>, where_pred: Ast.Expr) -> IndexSpec:
+  IndexSpec{name, True{}, keys, Some{where_pred}}
+
+def trigger_spec(
+  name: String,
+  timing: Ddl.TriggerTiming,
+  event: Ddl.TriggerEvent,
+  when_pred: Maybe<&2, Ast.Expr>,
+  body: List<&2, Ddl.TriggerStmt>
+) -> TriggerSpec:
+  TriggerSpec{name, timing, event, when_pred, body}
 
 def table_spec(
   name: String,
@@ -132,7 +162,11 @@ def index_spec_unique(ix: IndexSpec) -> Bool:
 
 def index_spec_cols(ix: IndexSpec) -> List<&2, String>:
   match ix:
-    case IndexSpec{_, _, cols, _}: cols
+    case IndexSpec{_, _, keys, _}: Ddl.index_keys_to_cols(keys)
+
+def index_spec_keys(ix: IndexSpec) -> List<&2, Ddl.IndexKey>:
+  match ix:
+    case IndexSpec{_, _, keys, _}: keys
 
 def index_spec_where(ix: IndexSpec) -> Maybe<&2, Ast.Expr>:
   match ix:
@@ -192,8 +226,23 @@ def table_to_create_ddl(if_not_exists: Bool, ts: TableSpec) -> Ddl.DdlStmt:
 
 def index_to_create_ddl(if_not_exists: Bool, table_name: String, ix: IndexSpec) -> Ddl.DdlStmt:
   match ix:
-    case IndexSpec{name, unique, cols, where_pred}:
-      Ddl.CreateIndex{unique, if_not_exists, name, table_name, cols, where_pred}
+    case IndexSpec{name, unique, keys, where_pred}:
+      Ddl.CreateIndex{unique, if_not_exists, name, table_name, keys, where_pred}
+
+def trigger_to_create_ddl(if_not_exists: Bool, table_name: String, tr: TriggerSpec) -> Ddl.DdlStmt:
+  match tr:
+    case TriggerSpec{name, timing, event, when_pred, body}:
+      Ddl.CreateTrigger{if_not_exists, name, timing, event, table_name, when_pred, body}
+
+def triggers_to_create_ddls(
+  +if_not_exists: Bool,
+  +table_name: String,
+  trs: List<&2, TriggerSpec>
+) -> List<&2, Ddl.DdlStmt>:
+  match trs:
+    case Nil{}: Nil{}
+    case Con{tr, rest}:
+      Con{trigger_to_create_ddl(if_not_exists, table_name, tr), triggers_to_create_ddls(if_not_exists, table_name, rest)}
 
 def indexes_to_create_ddls(
   +if_not_exists: Bool,
@@ -217,6 +266,9 @@ def table_to_ddls(+if_not_exists: Bool, ts: TableSpec) -> List<&2, Ddl.DdlStmt>:
         Ddl.CreateTable{if_not_exists, name, col_specs_to_ddl(cols), constraints, strict},
         indexes_to_create_ddls(if_not_exists, name, ixs)
       }
+
+def table_to_ddls_with_triggers(+if_not_exists: Bool, +ts: TableSpec, trs: List<&2, TriggerSpec>) -> List<&2, Ddl.DdlStmt>:
+  List.append(&2, Ddl.DdlStmt, table_to_ddls(if_not_exists, ts), triggers_to_create_ddls(if_not_exists, table_spec_name(ts), trs))
 
 def tables_to_ddls(+if_not_exists: Bool, ts: List<&2, TableSpec>) -> List<&2, Ddl.DdlStmt>:
   match ts:
@@ -250,6 +302,7 @@ def has_col_pk(cs: List<&2, Ddl.ColConstraint>) -> Bool:
     case Con{c, rest}:
       match c:
         case Ddl.CPrimaryKey{}: True{}
+        case Ddl.CPrimaryKeyAutoincrement{}: True{}
         case _: has_col_pk(rest)
 
 def cons_if(flag: Bool, name: String, tail: List<&2, String>) -> List<&2, String>:

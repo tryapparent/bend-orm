@@ -50,6 +50,12 @@ def param_maybe_bool(m: Maybe<&2, Bool>) -> Ast.Expr: Ast.EParam{maybe_bool(m)}
 def col(name: String) -> Ast.Expr: Ast.ECol{name}
 def qual(table: String, column: String) -> Ast.Expr: Ast.EQual{table, column}
 def excluded(column: String) -> Ast.Expr: Ast.EExcluded{column}
+def new_col(column: String) -> Ast.Expr: Ast.ENew{column}
+def old_col(column: String) -> Ast.Expr: Ast.EOld{column}
+def raise_ignore() -> Ast.Expr: Ast.ERaise{Ast.RaiseIgnore{}}
+def raise_rollback(msg: String) -> Ast.Expr: Ast.ERaise{Ast.RaiseRollback{msg}}
+def raise_abort(msg: String) -> Ast.Expr: Ast.ERaise{Ast.RaiseAbort{msg}}
+def raise_fail(msg: String) -> Ast.Expr: Ast.ERaise{Ast.RaiseFail{msg}}
 def lit_null() -> Ast.Expr: Ast.ELitNull{}
 def lit_text(value: String) -> Ast.Expr: Ast.ELitText{value}
 def lit_nat(value: Nat) -> Ast.Expr: Ast.ELitNat{value}

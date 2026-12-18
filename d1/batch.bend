@@ -87,35 +87,49 @@ def encode_migration_batch(m: Mig.Migration) -> String:
 def encode_migrations_batch(ms: List<&2, Mig.Migration>) -> String:
   encode_stmts(Mig.par_compile_migrations(ms))
 
-def migration_to_json(+m: Mig.Migration) -> Json.Val:
+def migration_to_json_with_sep(sep: String, +m: Mig.Migration) -> Json.Val:
   stmts : List<&2, Ast.SqlStmt> = Mig.par_compile_migration(m)
   Json.Obj{
     Con{(Json.utf8("version"), Json.Str{Json.utf8(Mig.migration_version(m))}),
       Con{(Json.utf8("name"), Json.Str{Json.utf8(Mig.migration_name(m))}),
-        Con{(Json.utf8("filename"), Json.Str{Json.utf8(Mig.filename(m))}),
+        Con{(Json.utf8("filename"), Json.Str{Json.utf8(Mig.filename_with_sep(sep, m))}),
           Con{(Json.utf8("sql"), Json.Str{Json.utf8(Mig.render_migration_sql(m))}),
             Con{(Json.utf8("statements"), Json.Arr{stmts_to_json(stmts)}), Nil{}}}}}}
   }
 
-def encode_one_migration_manifest(+m: Mig.Migration) -> String:
-  Bytes.to_string(Json.encode.bytes(migration_to_json(m)))
+def migration_to_json(+m: Mig.Migration) -> Json.Val:
+  migration_to_json_with_sep("_", m)
 
-def encode_manifest_items(ms: List<&2, Mig.Migration>) -> String:
+def encode_one_migration_manifest_with_sep(sep: String, +m: Mig.Migration) -> String:
+  Bytes.to_string(Json.encode.bytes(migration_to_json_with_sep(sep, m)))
+
+def encode_one_migration_manifest(+m: Mig.Migration) -> String:
+  encode_one_migration_manifest_with_sep("_", m)
+
+def encode_manifest_items_with_sep(+sep: String, ms: List<&2, Mig.Migration>) -> String:
   match ms:
     case Nil{}: ""
     case Con{m, rest}:
-      Compile.join_pair(encode_one_migration_manifest(m), ",", encode_manifest_items(rest))
+      Compile.join_pair(encode_one_migration_manifest_with_sep(sep, m), ",", encode_manifest_items_with_sep(sep, rest))
 
-def encode_migration_manifest(ms: List<&2, Mig.Migration>) -> String:
-  body : String = Par.par_batch(
+def encode_manifest_items(ms: List<&2, Mig.Migration>) -> String:
+  encode_manifest_items_with_sep("_", ms)
+
+def encode_migration_manifest_with_sep(sep: String, ms: List<&2, Mig.Migration>) -> String:
+  body : String = Par.par_batch_ctx(
+    ~String,
     ~Mig.Migration,
     ~String,
-    ~xs => encode_manifest_items(xs),
+    ~s => xs => encode_manifest_items_with_sep(s, xs),
     ~a => b => Compile.join_pair(a, ",", b),
     2n,
+    sep,
     ms
   )
   "[" ++ body ++ "]"
+
+def encode_migration_manifest(ms: List<&2, Mig.Migration>) -> String:
+  encode_migration_manifest_with_sep("_", ms)
 
 # Structured JSON diff plan for CLI tools & AI coding agents:
 # includes version, name, filename, checksum, safe flag, destructive list,

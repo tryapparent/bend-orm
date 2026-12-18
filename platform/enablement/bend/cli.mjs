@@ -105,13 +105,13 @@ function pullSchemaBend(dbPath) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const tables = db
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY name")
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'd1_migrations%' ORDER BY name")
       .all();
     const lines = [
       "import Base",
-      "import apparent-bend-orm@0.3.0.0/compiler/spec.bend as SpecT",
-      "import apparent-bend-orm@0.3.0.0/ddl.bend as Ddl",
-      "import apparent-bend-orm@0.3.0.0/schema.bend as Schema",
+      "import apparent-bend-orm@0.4.0.0/compiler/spec.bend as SpecT",
+      "import apparent-bend-orm@0.4.0.0/ddl.bend as Ddl",
+      "import apparent-bend-orm@0.4.0.0/schema.bend as Schema",
       "",
     ];
     const tableFns = [];

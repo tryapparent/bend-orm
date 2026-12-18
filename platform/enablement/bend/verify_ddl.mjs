@@ -79,10 +79,124 @@ export async function runDdlAndJsHostVerification(loadBendPolicy) {
     const scratch = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='scratch'").get();
     assert.equal(scratch, undefined);
 
-    console.log("  [ddl]   4 migrations, table-rebuild CHECK widening, partial index & JS-host {sql,params} verified against live SQLite");
+    // v0.4.0: hyphenated migration manifest, triggers (RAISE + NEW/OLD + UPDATE OF),
+    // DESC & json_extract(...) expression indexes, and index-direction diffing
+    const hyphenManifest = JSON.parse(host.v04_hyphen_manifest_json());
+    assert.equal(hyphenManifest.length, 2);
+    assert.equal(hyphenManifest[0].filename, "0001-credit-ledger.sql");
+    assert.equal(hyphenManifest[1].filename, "0002-triggers-and-indexes.sql");
+
+    db.exec(host.v04_migrations_sql());
+
+    // 1. Trigger RAISE(ABORT, ...) enforcement on BEFORE UPDATE & BEFORE DELETE
+    db.prepare("INSERT INTO account_totals (account_id, total) VALUES (?, ?)").run("acct-1", 100);
+    db.prepare("INSERT INTO credit_ledger (entry_id, account_id, delta) VALUES (?, ?, ?)").run("e-1", "acct-1", 25);
+    // WHEN (NEW.delta <> 0) skips 0-delta side effect
+    db.prepare("INSERT INTO credit_ledger (entry_id, account_id, delta) VALUES (?, ?, ?)").run("e-0", "acct-1", 0);
+    assert.throws(
+      () => db.prepare("UPDATE credit_ledger SET delta = 999 WHERE entry_id = 'e-1'").run(),
+      /credit_ledger is append-only/,
+    );
+    assert.throws(
+      () => db.prepare("DELETE FROM credit_ledger WHERE entry_id = 'e-1'").run(),
+      /credit_ledger cannot be deleted/,
+    );
+
+    // 2. AFTER INSERT trigger side effects referencing NEW.col
+    const totalRow = db.prepare("SELECT total FROM account_totals WHERE account_id = 'acct-1'").get();
+    assert.equal(totalRow.total, 125);
+    const auditRows = db.prepare("SELECT entry_id, delta FROM credit_audit ORDER BY entry_id").all();
+    assert.equal(auditRows.length, 1);
+    assert.deepEqual({ ...auditRows[0] }, { entry_id: "e-1", delta: 25 });
+
+    // 3. AFTER UPDATE OF "status" trigger referencing OLD.status / NEW.status
+    db.prepare("UPDATE runs SET priority = 55 WHERE run_id = 'run-2'").run();
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM run_status_audit").get().c, 0);
+    db.prepare("UPDATE runs SET status = 'running' WHERE run_id = 'run-2'").run();
+    const statusAudit = db.prepare("SELECT run_id, from_status, to_status FROM run_status_audit").all();
+    assert.equal(statusAudit.length, 1);
+    assert.deepEqual({ ...statusAudit[0] }, { run_id: "run-2", from_status: "cancelled", to_status: "running" });
+
+    // 4. DROP TRIGGER IF EXISTS removes the update guard cleanly
+    db.exec(host.drop_ledger_update_trigger_sql());
+    db.prepare("UPDATE credit_ledger SET delta = 30 WHERE entry_id = 'e-1'").run();
+    assert.equal(db.prepare("SELECT delta FROM credit_ledger WHERE entry_id = 'e-1'").get().delta, 30);
+
+    // 5. DESC column index & json_extract(...) partial expression index
+    const descXinfo = db.prepare('PRAGMA index_xinfo("idx_journal_created_desc")').all();
+    assert.equal(descXinfo[0].name, "created_ms");
+    assert.equal(descXinfo[0].desc, 1);
+    assert.equal(descXinfo[1].name, "id");
+    assert.equal(descXinfo[1].desc, 0);
+
+    const exprIdx = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_journal_cleanup_deadline'")
+      .get();
+    assert.match(exprIdx.sql, /json_extract\("state_json", '\$\.spec\.cleanupDeadlineMs'\) ASC/);
+    db.prepare("INSERT INTO journal_entries (id, created_ms, state_json) VALUES (?, ?, ?)").run(
+      "j-1",
+      1000,
+      '{"spec":{"cleanupDeadlineMs":5000}}',
+    );
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM journal_entries WHERE json_extract("state_json", '$.spec.cleanupDeadlineMs') = 5000`,
+      )
+      .all();
+    assert.ok(
+      plan.some((p) => String(p.detail).includes("idx_journal_cleanup_deadline")),
+      `Expected query plan to use idx_journal_cleanup_deadline, got: ${JSON.stringify(plan)}`,
+    );
+
+    // 6. Schema diff detects sort-direction flip (ASC -> DESC)
+    const flipSql = host.diff_index_dir_change_sql();
+    assert.match(flipSql, /DROP INDEX IF EXISTS "idx_events_created"/);
+    assert.match(flipSql, /CREATE INDEX IF NOT EXISTS "idx_events_created" ON "events" \("created_ms" DESC\)/);
+
+    console.log("  [ddl]   4 migrations, table-rebuild CHECK widening, triggers (RAISE + NEW/OLD), DESC/json_extract indexes & JS-host {sql,params} verified against live SQLite");
   } finally {
     db.close();
   }
+}
+
+export function seedWranglerTakeoverTables(db) {
+  db.exec(`
+    CREATE TABLE d1_migrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE,
+      applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+    );
+    INSERT INTO d1_migrations (name) VALUES ('0001-credit-ledger.sql');
+    CREATE TABLE credit_ledger (
+      entry_id TEXT PRIMARY KEY NOT NULL,
+      delta INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO credit_ledger (entry_id, delta) VALUES ('e-seed', 10);
+  `);
+}
+
+export function verifyWranglerTakeoverAndCustomLedger(db, stdout) {
+  assert.match(
+    stdout,
+    /^MIGRATE wrangler1=applied:0002-credit-triggers\.sql\|skipped:0001-credit-ledger\.sql wrangler2=applied:\|skipped:0001-credit-ledger\.sql,0002-credit-triggers\.sql custom1=applied:0001_autopilot_init\.sql\|skipped: custom2=applied:\|skipped:0001_autopilot_init\.sql$/m,
+  );
+  // Pre-seeded Wrangler d1_migrations still has no checksum column and recorded only the pending migration
+  const cols = db.prepare('PRAGMA table_info("d1_migrations")').all().map((c) => c.name);
+  assert.deepEqual(cols, ["id", "name", "applied_at"]);
+  const wrRows = db.prepare("SELECT name FROM d1_migrations ORDER BY name ASC").all().map((r) => r.name);
+  assert.deepEqual(wrRows, ["0001-credit-ledger.sql", "0002-credit-triggers.sql"]);
+  // Trigger installed by pending migration 0002-credit-triggers.sql is live on SQLite
+  assert.throws(
+    () => db.prepare("UPDATE credit_ledger SET delta = 99 WHERE entry_id = 'e-seed'").run(),
+    /credit_ledger is append-only/,
+  );
+  // Custom per-stream checksum ledger table was created and populated
+  const apRows = db.prepare("SELECT name, checksum FROM d1_migrations_autopilot").all();
+  assert.equal(apRows.length, 1);
+  assert.equal(apRows[0].name, "0001_autopilot_init.sql");
+  assert.match(apRows[0].checksum, /^[0-9a-f]{8}$/);
+  assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='autopilot_stream_events'").get());
+  console.log("  [mig]   native Wrangler d1_migrations takeover (no checksum + hyphenated names) & custom migrations_table verified against live SQLite");
 }
 
 function inspectSchemaState(db, tables) {
