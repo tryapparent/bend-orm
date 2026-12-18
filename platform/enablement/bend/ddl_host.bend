@@ -2,8 +2,10 @@ import Base
 import ../../../compiler/ast.bend as Ast
 import ../../../compiler/ddl.bend as DdlT
 import ../../../compiler/migrate.bend as MigT
+import ../../../compiler/spec.bend as SpecT
 import ../../../orm.bend as Orm
 import ../../../ddl.bend as Ddl
+import ../../../schema.bend as Schema
 import ../../../batch.bend as Batch
 
 # Pure Bend2 module compiled to JS via js_lib(book, true) to verify declarative
@@ -182,3 +184,182 @@ def record_m1_prepared(applied_at: String) -> String:
 
 def list_migrations_prepared() -> String:
   Batch.encode_prepared_query(Ddl.list_applied_migrations())
+
+# v0.4.0 verification: triggers (RAISE + NEW/OLD + UPDATE OF), DESC & json_extract
+# expression indexes, custom migrations_table, and hyphenated filenames.
+
+def ddl_credit_ledger() -> DdlT.DdlStmt:
+  Ddl.create_table_strict_if_not_exists(
+    "credit_ledger",
+    [
+      Ddl.text_col("entry_id", [Ddl.primary_key(), Ddl.not_null()]),
+      Ddl.text_col("account_id", [Ddl.not_null()]),
+      Ddl.int_col("delta", [Ddl.not_null()])
+    ],
+    Nil{}
+  )
+
+def ddl_credit_audit() -> DdlT.DdlStmt:
+  Ddl.create_table_strict_if_not_exists(
+    "credit_audit",
+    [
+      Ddl.text_col("entry_id", [Ddl.primary_key(), Ddl.not_null()]),
+      Ddl.text_col("account_id", [Ddl.not_null()]),
+      Ddl.int_col("delta", [Ddl.not_null()])
+    ],
+    Nil{}
+  )
+
+def ddl_account_totals() -> DdlT.DdlStmt:
+  Ddl.create_table_strict_if_not_exists(
+    "account_totals",
+    [
+      Ddl.text_col("account_id", [Ddl.primary_key(), Ddl.not_null()]),
+      Ddl.int_col("total", [Ddl.not_null(), Ddl.default_nat(0n)])
+    ],
+    Nil{}
+  )
+
+def ddl_run_status_audit() -> DdlT.DdlStmt:
+  Ddl.create_table_strict_if_not_exists(
+    "run_status_audit",
+    [
+      Ddl.text_col("run_id", [Ddl.not_null()]),
+      Ddl.text_col("from_status", [Ddl.not_null()]),
+      Ddl.text_col("to_status", [Ddl.not_null()])
+    ],
+    Nil{}
+  )
+
+def ddl_journal_entries() -> DdlT.DdlStmt:
+  Ddl.create_table_strict_if_not_exists(
+    "journal_entries",
+    [
+      Ddl.text_col("id", [Ddl.primary_key(), Ddl.not_null()]),
+      Ddl.int_col("created_ms", [Ddl.not_null()]),
+      Ddl.text_col("state_json", [Ddl.not_null(), Ddl.check(Orm.json_valid(Orm.col("state_json")))])
+    ],
+    Nil{}
+  )
+
+def trg_ledger_no_update() -> DdlT.DdlStmt:
+  Ddl.create_trigger_if_not_exists(
+    "trg_ledger_no_update",
+    Ddl.trig_before(),
+    Ddl.trig_update(),
+    "credit_ledger",
+    None{},
+    [Ddl.trig_raise_abort("credit_ledger is append-only")]
+  )
+
+def trg_ledger_no_delete() -> DdlT.DdlStmt:
+  Ddl.create_trigger_if_not_exists(
+    "trg_ledger_no_delete",
+    Ddl.trig_before(),
+    Ddl.trig_delete(),
+    "credit_ledger",
+    None{},
+    [Ddl.trig_raise_abort("credit_ledger cannot be deleted")]
+  )
+
+def trg_ledger_after_insert() -> DdlT.DdlStmt:
+  Ddl.create_trigger_if_not_exists(
+    "trg_ledger_after_insert",
+    Ddl.trig_after(),
+    Ddl.trig_insert(),
+    "credit_ledger",
+    Some{Orm.ne(Orm.new_col("delta"), Orm.lit_nat(0n))},
+    [
+      Ddl.trig_query(
+        Orm.with_where(
+          Orm.update("account_totals", [
+            Orm.set("total", Orm.add(Orm.col("total"), Orm.new_col("delta")))
+          ]),
+          Orm.eq(Orm.col("account_id"), Orm.new_col("account_id"))
+        )
+      ),
+      Ddl.trig_query(
+        Orm.insert("credit_audit", [
+          Orm.field("entry_id", Orm.new_col("entry_id")),
+          Orm.field("account_id", Orm.new_col("account_id")),
+          Orm.field("delta", Orm.new_col("delta"))
+        ])
+      )
+    ]
+  )
+
+def trg_runs_status_audit() -> DdlT.DdlStmt:
+  Ddl.create_trigger_if_not_exists(
+    "trg_runs_status_audit",
+    Ddl.trig_after(),
+    Ddl.trig_update_of(["status"]),
+    "runs",
+    Some{Orm.ne(Orm.old_col("status"), Orm.new_col("status"))},
+    [
+      Ddl.trig_query(
+        Orm.insert("run_status_audit", [
+          Orm.field("run_id", Orm.new_col("run_id")),
+          Orm.field("from_status", Orm.old_col("status")),
+          Orm.field("to_status", Orm.new_col("status"))
+        ])
+      )
+    ]
+  )
+
+def idx_journal_created_desc() -> DdlT.DdlStmt:
+  Ddl.create_key_index_if_not_exists(
+    "idx_journal_created_desc",
+    "journal_entries",
+    [Ddl.ix_col_desc("created_ms"), Ddl.ix_col_asc("id")]
+  )
+
+def idx_journal_cleanup_deadline() -> DdlT.DdlStmt:
+  Ddl.create_partial_key_index(
+    False{},
+    True{},
+    "idx_journal_cleanup_deadline",
+    "journal_entries",
+    [Ddl.ix_expr_asc(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs"))],
+    Orm.is_not_null(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs"))
+  )
+
+def m_v04_0001_ledger() -> MigT.Migration:
+  Ddl.migration("0001", "credit-ledger", [
+    Ddl.step_ddl(ddl_credit_ledger()),
+    Ddl.step_ddl(ddl_credit_audit()),
+    Ddl.step_ddl(ddl_account_totals()),
+    Ddl.step_ddl(ddl_run_status_audit()),
+    Ddl.step_ddl(ddl_journal_entries())
+  ])
+
+def m_v04_0002_triggers_and_indexes() -> MigT.Migration:
+  Ddl.migration("0002", "triggers-and-indexes", [
+    Ddl.step_ddl(trg_ledger_no_update()),
+    Ddl.step_ddl(trg_ledger_no_delete()),
+    Ddl.step_ddl(trg_ledger_after_insert()),
+    Ddl.step_ddl(trg_runs_status_audit()),
+    Ddl.step_ddl(idx_journal_created_desc()),
+    Ddl.step_ddl(idx_journal_cleanup_deadline())
+  ])
+
+def v04_migrations_sql() -> String:
+  Ddl.render_migrations_sql([m_v04_0001_ledger(), m_v04_0002_triggers_and_indexes()])
+
+def v04_hyphen_manifest_json() -> String:
+  Batch.encode_migration_manifest_with_sep("-", [m_v04_0001_ledger(), m_v04_0002_triggers_and_indexes()])
+
+def drop_ledger_update_trigger_sql() -> String:
+  Ddl.render(Ddl.drop_trigger_if_exists("trg_ledger_no_update"))
+
+def diff_index_dir_change_sql() -> String:
+  +cols : List<&2, SpecT.ColSpec> = [
+    Schema.text_col_spec("id", [Ddl.primary_key(), Ddl.not_null()]),
+    Schema.nat_col_spec("created_ms", [Ddl.not_null()])
+  ]
+  s1 : SpecT.SchemaSpec = Schema.schema_spec([
+    Schema.table_spec("events", cols, Nil{}, [Schema.key_index_spec("idx_events_created", [Ddl.ix_col_asc("created_ms")])])
+  ])
+  s2 : SpecT.SchemaSpec = Schema.schema_spec([
+    Schema.table_spec("events", cols, Nil{}, [Schema.key_index_spec("idx_events_created", [Ddl.ix_col_desc("created_ms")])])
+  ])
+  Ddl.diff_sql_preview(Ddl.diff_schema(s1, s2, Nil{}, "0002", "flip_index_dir"))

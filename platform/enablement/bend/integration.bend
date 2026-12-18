@@ -1,7 +1,9 @@
 import Base
 import ../../../compiler/ast.bend as Ast
+import ../../../compiler/migrate.bend as MigT
 import ../../../compiler/schema.bend as S
 import ../../../orm.bend as Orm
+import ../../../ddl.bend as Ddl
 import ../../../schema.bend as Schema
 import ../../../d1/batch.bend as Batch
 import ../../../d1/decode.bend as Decode
@@ -425,13 +427,53 @@ def check_read_result(res: Result<&2, &2, String, Decode.BatchResponse>) -> IO(U
             ++ " paged_id=" ++ first_row_text(paged, "span_id")
             ++ "\n")
 
+def m_wrangler_0001() -> MigT.Migration:
+  Ddl.migration("0001", "credit-ledger", [
+    Ddl.step_ddl(Ddl.create_table_strict_if_not_exists(
+      "credit_ledger",
+      [Ddl.text_col("entry_id", [Ddl.primary_key(), Ddl.not_null()]), Ddl.int_col("delta", [Ddl.not_null()])],
+      Nil{}
+    ))
+  ])
+
+def m_wrangler_0002() -> MigT.Migration:
+  Ddl.migration("0002", "credit-triggers", [
+    Ddl.step_ddl(Ddl.create_trigger_if_not_exists(
+      "trg_credit_ledger_no_update",
+      Ddl.trig_before(),
+      Ddl.trig_update(),
+      "credit_ledger",
+      None{},
+      [Ddl.trig_raise_abort("credit_ledger is append-only")]
+    ))
+  ])
+
+def m_autopilot_0001() -> MigT.Migration:
+  Ddl.migration("0001", "autopilot_init", [
+    Ddl.step_ddl(Ddl.create_table_strict_if_not_exists(
+      "autopilot_stream_events",
+      [Ddl.text_col("event_id", [Ddl.primary_key(), Ddl.not_null()])],
+      Nil{}
+    ))
+  ])
+
+def fmt_mig_res(r: Result<&2, &2, String, D1.MigrateReport>) -> String:
+  match r:
+    case Fail{e}: "ERR:" ++ e
+    case Done{rep}:
+      match rep:
+        case D1.MigrateReport{applied, skipped}:
+          "applied:" ++ String.join(applied, ",") ++ "|skipped:" ++ String.join(skipped, ",")
+
 def main() -> IO(Unit):
   state0 : String = "{\"stage\":\"running\",\"spec\":\"s1\",\"creation\":\"c1\"}"
   state1 : String = "{\"stage\":\"running\",\"spec\":\"s1\",\"creation\":\"c1\",\"step\":2}"
   state_bad : String = "{\"stage\":\"running\",\"spec\":\"DIFFERENT\",\"creation\":\"c1\"}"
   evil : String = "'; DROP TABLE agent_spans; --"
   do IO<Unit>:
-    r1 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_env("D1_TEST_URL", "http://127.0.0.1:18787/batch", [
+    url : String <- D1.env_or("D1_TEST_URL", "http://127.0.0.1:18787/batch")
+    +cfg : D1.D1Config = D1.config(url)
+    r1 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_cfg(cfg, [
       q_insert_workflow_completion("del-1", "inst-1", "repo-1", "run-1", 1n),
       q_insert_workflow_completion("del-1", "inst-1", "repo-1", "run-1", 1n),
       q_upsert_history_sync("acct-1", "inst-1", "repo-1", 100n, Some{90n}, None{}, None{}),
@@ -451,7 +493,7 @@ def main() -> IO(Unit):
       q_ingest_span("sp-3", "repo-1", "lint.yml", 1n, 3000n)
     ])
     _ : Unit <- report_batch("seed", r1)
-    r2 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_env("D1_TEST_URL", "http://127.0.0.1:18787/batch", [
+    r2 : Result<&2, &2, String, Decode.BatchResponse> <- D1.exec_batch_cfg(cfg, [
       q_list_spans("repo-1", 5n),
       q_read_reservation("ck-1"),
       q_claim_merge(200n, 900n),
@@ -466,4 +508,11 @@ def main() -> IO(Unit):
       q_empty_in_spans(),
       q_paged_spans("repo-1", 1n, 1n)
     ])
-    check_read_result(r2)
+    _ : Unit <- check_read_result(r2)
+    +wr_ms : List<&2, MigT.Migration> = [m_wrangler_0001(), m_wrangler_0002()]
+    +ap_ms : List<&2, MigT.Migration> = [m_autopilot_0001()]
+    w1 : Result<&2, &2, String, D1.MigrateReport> <- D1.apply_pending_migrations_wrangler(cfg, "d1_migrations", "-", wr_ms, "2026-12-18T00:00:00Z")
+    w2 : Result<&2, &2, String, D1.MigrateReport> <- D1.apply_pending_migrations_wrangler(cfg, "d1_migrations", "-", wr_ms, "2026-12-18T00:00:00Z")
+    c1 : Result<&2, &2, String, D1.MigrateReport> <- D1.apply_pending_migrations_in_table(cfg, "d1_migrations_autopilot", ap_ms, "2026-12-18T00:00:00Z")
+    c2 : Result<&2, &2, String, D1.MigrateReport> <- D1.apply_pending_migrations_in_table(cfg, "d1_migrations_autopilot", ap_ms, "2026-12-18T00:00:00Z")
+    IO.print("MIGRATE wrangler1=" ++ fmt_mig_res(w1) ++ " wrangler2=" ++ fmt_mig_res(w2) ++ " custom1=" ++ fmt_mig_res(c1) ++ " custom2=" ++ fmt_mig_res(c2) ++ "\n")

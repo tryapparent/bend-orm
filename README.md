@@ -10,25 +10,25 @@ Organized around flat **Value Stream-Aligned** modules (Team Topologies), each w
 
 | Value Stream | BendHub Facades | Dependencies | Purpose |
 | --- | --- | --- | --- |
-| `compiler/` | `orm.bend`, `ddl.bend`, `schema.bend`, `LAWS.bend`, `PROOF.bend` | `Base` only | Pure SQLite DML/DDL AST (`GROUP BY`/`HAVING`, `CASE`, `LIKE`, `CAST`, `EXISTS`, `UNION`, bulk `INSERT`, partial-index upserts), unified `SchemaSpec` + nullability/signed `IntCol`, FK-sorted schema differ + typed Bend2 emitter, checksum ledger, fork-join `par_compile_all`, and 54 machine-checked proofs |
-| `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`, `Result`-based `req_*`/`opt_*`), authenticated HTTP client (`D1Config`, Bearer auth, SQLite error classification, batch chunking), and checksum-verified `apply_pending_migrations_cfg` runner |
+| `compiler/` | `orm.bend`, `ddl.bend`, `schema.bend`, `LAWS.bend`, `PROOF.bend` | `Base` only | Pure SQLite DML/DDL AST (`GROUP BY`/`HAVING`, `CASE`, `LIKE`, `CAST`, `EXISTS`, `UNION`, bulk `INSERT`, partial-index upserts, triggers with `RAISE`/`NEW`/`OLD`, `ASC`/`DESC` & expression indexes), unified `SchemaSpec` + `TriggerSpec` + nullability/signed `IntCol`, FK-sorted schema differ + typed Bend2 emitter, configurable checksum/Wrangler migration ledger & filename separators, fork-join `par_compile_all`, and 68 machine-checked proofs |
+| `d1/` | `batch.bend`, `decode.bend`, `d1.bend` | `compiler/`, `bend-kit-bytes`, `bend-kit-json`, `bend-kit-http` | Parallel Cloudflare D1 batch JSON encoder, `Data`-kinded parallel row decoder (`par_map_rows`, `Result`-based `req_*`/`opt_*`), authenticated HTTP client (`D1Config`, Bearer auth, SQLite error classification, batch chunking), and configurable checksum / Wrangler-compatible `apply_pending_migrations_with` runner |
 | `platform/` | — | Node >= 22.18, `clang` | Pinned Bend2 2.0.41 toolchain, static fork-join parallelism enforcer (`task_node`), live SQLite integration suite, and Bend2-authored Git hooks (`.githooks/pre-commit`, `.githooks/pre-push`) |
 
-## Quickstart & Agent Recipes (`apparent-bend-orm@0.2.1.0`)
+## Quickstart & Agent Recipes (`apparent-bend-orm@0.4.0.0`)
 
 ### 1. Single-Source-of-Truth Schema → DDL + Typed Query Handles
 Define each table and column **once** in `Schema.table_spec`, then derive both SQLite `STRICT` DDL and typed query handles (`TextCol`, `NatCol`, `IntCol`, `U32Col`, `BoolCol`, and nullable `Null*Col`):
 
 ```bend
 import Base
-import apparent-bend-orm@0.2.1.0/compiler/ast.bend as Ast
-import apparent-bend-orm@0.2.1.0/compiler/spec.bend as SpecT
-import apparent-bend-orm@0.2.1.0/orm.bend as Orm
-import apparent-bend-orm@0.2.1.0/ddl.bend as Ddl
-import apparent-bend-orm@0.2.1.0/schema.bend as Schema
-import apparent-bend-orm@0.2.1.0/batch.bend as Batch
-import apparent-bend-orm@0.2.1.0/decode.bend as Decode
-import apparent-bend-orm@0.2.1.0/d1.bend as D1
+import apparent-bend-orm@0.4.0.0/compiler/ast.bend as Ast
+import apparent-bend-orm@0.4.0.0/compiler/spec.bend as SpecT
+import apparent-bend-orm@0.4.0.0/orm.bend as Orm
+import apparent-bend-orm@0.4.0.0/ddl.bend as Ddl
+import apparent-bend-orm@0.4.0.0/schema.bend as Schema
+import apparent-bend-orm@0.4.0.0/batch.bend as Batch
+import apparent-bend-orm@0.4.0.0/decode.bend as Decode
+import apparent-bend-orm@0.4.0.0/d1.bend as D1
 
 def col_id() -> SpecT.ColSpec: Schema.text_col_spec("account_id", [Ddl.primary_key(), Ddl.not_null()])
 def col_email() -> SpecT.ColSpec: Schema.text_col_spec("email", [Ddl.not_null(), Ddl.unique()])
@@ -82,11 +82,23 @@ def main() -> IO(U32):
 # Run with: BEND_ORM_CMD=status|apply|diff|sql|bend|json D1_URL=... D1_TOKEN=... ./migrate
 ```
 
-### 3. Checksum-Verified Migration Runner, Auth & `Result` Decoding
+### 3. Triggers, Expression/Sorted Indexes & Wrangler Takeover Runner
 ```bend
-# Apply only pending migrations with FNV/djb2 checksum drift detection:
-def migrate_prod(url: String, token: String, ts: String):
-  D1.apply_pending_migrations_cfg(D1.config_bearer(url, token), [m0001(), m0002()], ts)
+# Append-only trigger (RAISE(ABORT, ...)) + AFTER UPDATE OF trigger (OLD/NEW):
+def trg_no_update() -> DdlT.DdlStmt:
+  Ddl.create_trigger_if_not_exists("trg_ledger_no_update", Ddl.trig_before(), Ddl.trig_update(), "credit_ledger", None{}, [Ddl.trig_raise_abort("credit_ledger is append-only")])
+
+# DESC sort order + json_extract(...) expression index:
+def idx_cleanup() -> DdlT.DdlStmt:
+  Ddl.create_partial_key_index(False{}, True{}, "idx_deadline", "sandbox_journal", [Ddl.ix_col_desc("created_ms"), Ddl.ix_expr_asc(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs"))], Orm.is_not_null(Orm.json_extract(Orm.col("state_json"), "$.spec.cleanupDeadlineMs")))
+
+# Take over a live Wrangler d1_migrations table (no checksum column, hyphenated filenames):
+def migrate_wrangler(url: String, token: String, ts: String):
+  D1.apply_pending_migrations_wrangler(D1.config_bearer(url, token), "d1_migrations", "-", [m0001(), m0002()], ts)
+
+# Or use a per-stream checksum-verified ledger table:
+def migrate_stream(url: String, token: String, ts: String):
+  D1.apply_pending_migrations_in_table(D1.config_bearer(url, token), "d1_migrations_autopilot", [m0001()], ts)
 
 # Result-returning row decoding with column-level error diagnostics:
 # Decode.req_text(row, c_email) -> Done{String} | Fail{"decode:email:expected_TEXT_got_NULL"}
@@ -148,7 +160,7 @@ Requires Node.js >= 22.18 (for built-in `node:sqlite` and `--experimental-transf
 ```bash
 node platform/enablement/git/install.mjs   # activate .githooks/pre-commit & pre-push
 node platform/enablement/git/verify.mjs    # verify Bend2 Git policy hooks
-node platform/enablement/bend/verify.mjs   # verify all streams, 54 proofs, fork-join sites & live SQLite
+node platform/enablement/bend/verify.mjs   # verify all streams, 68 proofs, fork-join sites & live SQLite
 ```
 
 Or run any value stream individually: `bash compiler/enablement/verify.sh`, `bash d1/enablement/verify.sh`, `bash platform/enablement/verify.sh`.
@@ -156,7 +168,7 @@ Or run any value stream individually: `bash compiler/enablement/verify.sh`, `bas
 This verifies:
 1. Bend2-authored Git policy (`platform/enablement/git/policy.bend`: single-stream commit scope, Bend2-first source rule, directory width, source size budget, BendHub `LICENSE`/`README.md` caps)
 2. Typechecking across all modules (`compiler/*`, `d1/*`, root facades, `publish.bend`, `platform/enablement/bend/ddl_host.bend`, `platform/enablement/bend/spec_diff_host.bend`, `platform/enablement/bend/integration.bend`)
-3. Full proof verification of all 54 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
+3. Full proof verification of all 68 laws in `LAWS.bend` / `PROOF.bend` (0 TODOs, 0 unfilled laws, 0 foreign effects)
 4. Static parallel fork-join enforcement (`>= 1` first-party `task_node` fork site in generated C) + native `clang -O3` build
 5. Live end-to-end execution of 30 native HTTP SQLite/D1 statements, 4 declarative DDL/table-rebuild migrations, and unified `SchemaSpec` + `diff(v1, v2)` migrations (rename hint, `ADD COLUMN`, index diff, 4-step `CHECK`-widening table rebuild, fresh-`v2` parity) against SQLite.
 
